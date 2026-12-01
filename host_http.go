@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,10 +93,17 @@ func (t hostRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			Method: req.Method, URL: req.URL.String(), Headers: req.Header.Clone(), Body: body,
 		},
 	}
-	if strings.Contains(strings.ToLower(req.Header.Get("Accept")), "text/event-stream") {
-		return t.roundTripStream(req, request)
+	operationID, err := t.openOperation(req.Context())
+	if err != nil {
+		return nil, err
 	}
-	raw, err := t.call(pluginabi.MethodHostHTTPDo, request)
+	if operationID != "" {
+		request["operation_id"] = operationID
+	}
+	if strings.Contains(strings.ToLower(req.Header.Get("Accept")), "text/event-stream") {
+		return t.roundTripStream(req, request, operationID)
+	}
+	raw, err := t.callOperation(req.Context(), operationID, pluginabi.MethodHostHTTPDo, request)
 	if err != nil {
 		return nil, fmt.Errorf("host HTTP call: %w", err)
 	}
@@ -114,8 +122,69 @@ func (t hostRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-func (t hostRoundTripper) roundTripStream(req *http.Request, request map[string]any) (*http.Response, error) {
-	raw, err := t.call(pluginabi.MethodHostHTTPDoStream, request)
+// openOperation 注册 host HTTP 操作，使请求上下文取消时能取消同步 host 回调。
+// 已取消的上下文不再申请操作；永远不会取消的上下文也不需要操作，由 host 自行创建。
+func (t hostRoundTripper) openOperation(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if ctx.Done() == nil {
+		return "", nil
+	}
+	raw, err := t.call(pluginabi.MethodHostHTTPOperationOpen, map[string]any{"host_callback_id": t.callbackID})
+	if err != nil {
+		return "", fmt.Errorf("host HTTP operation open: %w", err)
+	}
+	var result struct {
+		OperationID string `json:"operation_id"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", fmt.Errorf("decode host HTTP operation: %w", err)
+	}
+	if result.OperationID == "" {
+		return "", fmt.Errorf("host HTTP operation missing operation ID")
+	}
+	return result.OperationID, nil
+}
+
+// callOperation 同步执行等待响应头的 host 回调，同时用 AfterFunc 在 ctx 取消时
+// 取消 host 操作；取消一旦开始，返回前先加入该回调，不留孤儿 goroutine。
+func (t hostRoundTripper) callOperation(ctx context.Context, operationID, method string, payload any) (json.RawMessage, error) {
+	if operationID == "" {
+		return t.call(method, payload)
+	}
+	cancel := func() error {
+		_, err := t.call(pluginabi.MethodHostHTTPCancel, map[string]any{
+			"host_callback_id": t.callbackID, "operation_id": operationID,
+		})
+		return err
+	}
+	var cancelErr error
+	canceled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(canceled)
+		cancelErr = cancel()
+	})
+	raw, err := t.call(method, payload)
+	started := !stop()
+	if started {
+		<-canceled
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if !started {
+			// 取消与响应竞争且 AfterFunc 未启动时主动取消，避免 host 已建立的流泄漏。
+			cancelErr = cancel()
+		}
+		if cancelErr != nil {
+			return nil, fmt.Errorf("host HTTP cancel: %w", cancelErr)
+		}
+		return nil, ctxErr
+	}
+	return raw, err
+}
+
+func (t hostRoundTripper) roundTripStream(req *http.Request, request map[string]any, operationID string) (*http.Response, error) {
+	raw, err := t.callOperation(req.Context(), operationID, pluginabi.MethodHostHTTPDoStream, request)
 	if err != nil {
 		return nil, fmt.Errorf("host HTTP stream call: %w", err)
 	}
