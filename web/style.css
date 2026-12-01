@@ -371,6 +371,10 @@ main { width: 100%; margin: 0; padding: 0; }
 .detail-list dt { flex: 0 0 auto; }
 .detail-list dd { margin: 0; color: var(--ink); font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 .sheet-section { display: grid; gap: var(--space-3); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.sheet-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.detail-disclosure { margin-top: var(--space-5); border-top: 1px solid var(--line); }
+.detail-disclosure summary { min-height: 44px; padding: var(--space-3) 0; color: var(--ink-soft); font-weight: 500; cursor: pointer; }
+.detail-disclosure summary:hover { color: var(--accent-ink); }
 .sheet-section h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .inline-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); }
 .save-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }

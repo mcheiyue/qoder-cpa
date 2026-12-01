@@ -664,8 +664,37 @@ async ownerPage => {
       await closeAccount();
     } catch (error) { failures.push({ name: 'stale save does not overwrite a refreshed list value', detail: String(error) }); }
 
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await hardGoto('#accounts');
+      await waitAccounts();
+      await openAccount('alice-auth');
+      const firstScreen = await page.evaluate(() => {
+        const body = document.querySelector('#account-dialog-body').getBoundingClientRect();
+        return ['edit-transport', 'edit-priority', 'save-transport', 'save-priority'].every(id => {
+          const box = document.getElementById(id).getBoundingClientRect();
+          return box.top >= body.top && box.bottom <= body.bottom;
+        });
+      });
+      check('account editing is reachable on the first mobile screen', firstScreen, { firstScreen });
+      const info = page.locator('#account-info');
+      if (await info.count() !== 1) throw new Error('account details disclosure is missing');
+      check('account details start collapsed', !await info.evaluate(element => element.open), {});
+      await page.locator('#edit-priority').fill('31');
+      await info.locator('summary').focus();
+      await page.keyboard.press('Enter');
+      await page.locator('#account-details .detail-list').waitFor({ state: 'visible' });
+      await page.locator('#edit-refresh').click();
+      await page.waitForFunction(() => document.querySelector('#account-edit-status').textContent === '配额已刷新。');
+      check('details remain open and draft survives quota refresh', await info.evaluate(element => element.open) && await page.locator('#edit-priority').inputValue() === '31', {});
+      await closeAccount();
+      await openAccount('alice-auth');
+      check('reopened editor starts with details collapsed', !await page.locator('#account-info').evaluate(element => element.open), {});
+      await closeAccount();
+    } catch (error) { failures.push({ name: 'first-screen editing and keyboard details', detail: String(error) }); }
+
     if (failures.length) throw new Error('state retention regression failed: ' + JSON.stringify(failures));
-    return '29 browser cases passed: boot loading, drafts, cancel, activity selection, focus, three stale-response paths, account removal, duplicate save, refusal retry, unsafe OAuth, delete dialog cancel/escape, overview failure/retry, models loading/empty/failure, empty accounts, unknown quota, key switch, hash boot models/activity, keyless boot, models truthfulness, upgrade link, late priority save, vanished editor, stale save, saved transport repaint, late save after close and reopen';
+    return '30 browser cases passed: existing state and request isolation, first-screen editing, keyboard details and refresh preservation';
   } finally {
     await context.close();
   }

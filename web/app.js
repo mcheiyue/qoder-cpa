@@ -580,14 +580,14 @@
     $('account-dialog-title').textContent = account.label || account.name || '编辑账号';
     $('account-dialog-sub').textContent = (account.email || '未提供邮箱') + ' · ' + V.transportName(account.transport_profile);
     $('account-edit-status').textContent = '';
-    $('account-dialog-body').innerHTML = '<div id="account-details"></div>' +
-      '<div class="sheet-section"><h3>传输方式与优先级</h3>' +
+    $('account-dialog-body').innerHTML = '<div class="sheet-section"><h3>传输方式与优先级</h3>' +
       '<div class="inline-fields"><label class="field" for="edit-transport"><span>传输方式</span><select id="edit-transport">' + V.transportOptions(draftOf(account).transport_profile) + '</select><small>保存后写入账号凭证。</small></label>' +
       '<label class="field" for="edit-priority"><span>优先级</span><input id="edit-priority" type="number" inputmode="numeric" value="' + V.escapeHTML(draftOf(account).priority) + '"><small>数字越大越优先。</small></label></div>' +
       '<div class="save-row"><button class="button" type="button" id="save-transport">保存传输方式</button><button class="button" type="button" id="save-priority">保存优先级</button></div>' +
       '<p class="muted">两项分别写入宿主；单项失败不会显示为保存成功，未保存的草稿会保留。</p></div>' +
       '<div class="sheet-section"><h3>配额</h3><button class="button" type="button" id="edit-refresh">刷新配额</button>' +
       '<p class="muted">刷新会重新读取该账号配额并更新列表；当前编辑内容不会丢失。</p></div>' +
+      '<details id="account-info" class="detail-disclosure"><summary>账号与配额详情</summary><div id="account-details"></div></details>' +
       '<div class="sheet-section danger-zone"><h3>危险操作</h3><p>删除会移除宿主凭证文件，需重新登录才能恢复。</p>' +
       '<button class="button danger" type="button" id="edit-delete">删除账号</button></div>';
     renderAccountDetails(account);
