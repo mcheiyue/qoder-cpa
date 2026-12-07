@@ -130,19 +130,19 @@ func (s executorService) pumpStream(streamID string, handle qodertransport.Strea
 			if err == io.EOF {
 				if usage, ok := tracker.estimatedChunk(); ok {
 					if _, emitErr := s.hostCall(pluginabi.MethodHostStreamEmit, map[string]any{"stream_id": streamID, "payload": usage}); emitErr != nil {
-						s.closeStream(streamID, emitErr.Error())
+						s.closeStream(streamID, emitErr)
 						return
 					}
 				}
-				s.closeStream(streamID, "")
+				s.closeStream(streamID, nil)
 			} else {
-				s.closeStream(streamID, err.Error())
+				s.closeStream(streamID, err)
 			}
 			return
 		}
 		payload, done, err := executorStreamPayload(chunk)
 		if err != nil {
-			s.closeStream(streamID, err.Error())
+			s.closeStream(streamID, err)
 			return
 		}
 		if done {
@@ -150,7 +150,7 @@ func (s executorService) pumpStream(streamID string, handle qodertransport.Strea
 		}
 		tracker.observe(payload)
 		if _, err := s.hostCall(pluginabi.MethodHostStreamEmit, map[string]any{"stream_id": streamID, "payload": payload}); err != nil {
-			s.closeStream(streamID, err.Error())
+			s.closeStream(streamID, err)
 			return
 		}
 	}
@@ -240,10 +240,17 @@ func executorStreamPayload(chunk []byte) ([]byte, bool, error) {
 	return []byte(payload), false, nil
 }
 
-func (s executorService) closeStream(streamID, message string) {
+func (s executorService) closeStream(streamID string, err error) {
 	payload := map[string]any{"stream_id": streamID}
-	if message != "" {
-		payload["error"] = message
+	if err != nil {
+		failure := classifyExecutorError(err)
+		payload["error"] = failure.message
+		payload["error_detail"] = pluginabi.Error{
+			Code:              failure.code,
+			Message:           failure.message,
+			HTTPStatus:        failure.status,
+			RetryAfterSeconds: failure.retryAfter,
+		}
 	}
 	_, _ = s.hostCall(pluginabi.MethodHostStreamClose, payload)
 }

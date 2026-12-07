@@ -33,11 +33,16 @@ func classifyExecutorError(err error) *executorFailure {
 	}
 	var streamBiz *qodertransport.StreamBusinessError
 	if errors.As(err, &streamBiz) {
+		retryAfter := 0
+		if streamBiz.Queue != nil {
+			retryAfter = streamBiz.Queue.RetryAfterSeconds
+		}
 		return &executorFailure{
-			code:    streamBiz.Category,
-			message: streamBiz.Error(),
-			status:  502, // opaque upstream; do not expose or mutate quota
-			cause:   err,
+			code:       streamBiz.Category,
+			message:    streamBiz.Error(),
+			status:     502, // opaque upstream; do not expose or mutate quota
+			retryAfter: retryAfter,
+			cause:      err,
 		}
 	}
 	var bearerHTTP *bearer.HTTPError

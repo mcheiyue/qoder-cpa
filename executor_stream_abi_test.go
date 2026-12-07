@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/mcheiyue/qoder-cpa/internal/qodertransport"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/bearer"
+	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/cosy"
+	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/qoderstream"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -79,6 +83,71 @@ func TestExecutorStreamEmitFailureCancelsAndCloses(t *testing.T) {
 		t.Fatalf("close error=%q", message)
 	}
 }
+
+func TestExecutorStreamCloseCarriesStructuredUpstreamError(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		code       string
+		status     int
+		retryAfter int
+	}{
+		{"queue", &qodertransport.StreamBusinessError{Code: 10605, Category: "queue_unavailable", Queue: &qoderstream.QueuePayload{RetryAfterSeconds: 30}}, "queue_unavailable", 502, 30},
+		{"truncated", cosy.ErrMissingTerminal, "upstream_error", 502, 0},
+		{"canceled", context.Canceled, "client_canceled", 499, 0},
+		{"complete", io.EOF, "", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var result struct {
+				StreamID string           `json:"stream_id"`
+				Error    string           `json:"error"`
+				Detail   *pluginabi.Error `json:"error_detail"`
+			}
+			emits, closes := 0, 0
+			service := testExecutorService(nil, func(method string, payload any) (json.RawMessage, error) {
+				switch method {
+				case pluginabi.MethodHostStreamEmit:
+					emits++
+				case pluginabi.MethodHostStreamClose:
+					closes++
+					raw, err := json.Marshal(payload)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := json.Unmarshal(raw, &result); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return json.RawMessage(`{}`), nil
+			})
+			handle := &streamErrorHandle{err: tc.err}
+			service.pumpStream("stream-1", handle, 0)
+			if emits != 0 || closes != 1 || !handle.cancelled || result.StreamID != "stream-1" {
+				t.Fatalf("emits=%d closes=%d canceled=%v stream=%q", emits, closes, handle.cancelled, result.StreamID)
+			}
+			if tc.code == "" {
+				if result.Detail != nil || result.Error != "" {
+					t.Fatalf("successful stream reported an error: %+v", result)
+				}
+				return
+			}
+			if result.Detail == nil || result.Detail.Code != tc.code || result.Detail.HTTPStatus != tc.status || result.Detail.RetryAfterSeconds != tc.retryAfter {
+				t.Fatalf("error_detail=%+v, want %s/%d/%d", result.Detail, tc.code, tc.status, tc.retryAfter)
+			}
+			if result.Error == "" || result.Error != result.Detail.Message {
+				t.Fatalf("error text and detail disagree: %+v", result)
+			}
+		})
+	}
+}
+
+type streamErrorHandle struct {
+	err       error
+	cancelled bool
+}
+
+func (h *streamErrorHandle) ReadChunk() ([]byte, error) { return nil, h.err }
+func (h *streamErrorHandle) Cancel()                    { h.cancelled = true }
 
 func TestExecutorStreamEstimatesUsageWhenUpstreamOmitsIt(t *testing.T) {
 	handle := &fakeChatHandle{chunks: executorChunksWithoutUsage()}
