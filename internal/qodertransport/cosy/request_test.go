@@ -1,8 +1,13 @@
 package cosy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -339,5 +344,124 @@ func TestBuildChatBody_ParametersNilBackwardCompat(t *testing.T) {
 	}
 	if body.RequestID != "req-1" {
 		t.Errorf("request_id: got %q", body.RequestID)
+	}
+}
+
+func TestTransport_ResponseFormatReachesCOSYWire(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		responseFormat  json.RawMessage
+		wantType        string
+		wantSchemaName  string
+		wantSchemaField string
+		wantAbsent      bool
+	}{
+		{
+			name:           "json object",
+			responseFormat: json.RawMessage(`{"type":"json_object"}`),
+			wantType:       "json_object",
+		},
+		{
+			name:            "json schema",
+			responseFormat:  json.RawMessage(`{"type":"json_schema","json_schema":{"name":"resp","strict":true,"schema":{"type":"object","properties":{"answer":{"type":"string"}}}}}`),
+			wantType:        "json_schema",
+			wantSchemaName:  "resp",
+			wantSchemaField: "string",
+		},
+		{
+			name:       "omitted",
+			wantAbsent: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receivedCh := make(chan []byte, 1)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+					return
+				}
+				receivedCh <- received
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			t.Cleanup(ts.Close)
+
+			in := BuildRequestInput{
+				RequestID: "req-response-format", ModelKey: "qfmodel",
+				Messages:   []ChatMessageIn{{Role: "user", Content: "return JSON"}},
+				Parameters: &Parameters{ResponseFormat: tc.responseFormat},
+				BeginAt:    time.Unix(1700000000, 0), CosyVersion: "1.1.34",
+			}
+			if tc.wantAbsent {
+				in.Parameters = nil
+			}
+			body, err := BuildChatBody(in)
+			if err != nil {
+				t.Fatalf("BuildChatBody: %v", err)
+			}
+			tr, err := NewTransport(Config{
+				HTTPClient: ts.Client(), Endpoint: EndpointAPI2, BaseURL: ts.URL,
+				AllowTestEndpoint: true, Clock: func() time.Time { return time.Unix(1700000000, 0) },
+			})
+			if err != nil {
+				t.Fatalf("NewTransport: %v", err)
+			}
+			resp, err := tr.Stream(context.Background(), StreamRequest{
+				RuntimeFields: deriveTestFields(t), RequestBody: body,
+				RequestID: "req-response-format", CosyVersion: "1.1.34",
+			})
+			if err != nil {
+				t.Fatalf("Stream: %v", err)
+			}
+			resp.Cancel()
+
+			var received []byte
+			select {
+			case received = <-receivedCh:
+			case <-time.After(time.Second):
+				t.Fatal("COSY test server did not receive the request body")
+			}
+			decoded := DecodeBody(received)
+			var wire struct {
+				Parameters map[string]json.RawMessage `json:"parameters"`
+			}
+			if err := json.Unmarshal(decoded, &wire); err != nil {
+				t.Fatalf("decode COSY body: %v; body=%s", err, decoded)
+			}
+			format, present := wire.Parameters["response_format"]
+			if tc.wantAbsent {
+				if present {
+					t.Fatalf("response_format leaked onto COSY wire: %s", format)
+				}
+				return
+			}
+			var envelope struct {
+				Type       string `json:"type"`
+				JSONSchema *struct {
+					Name   string `json:"name"`
+					Strict bool   `json:"strict"`
+					Schema struct {
+						Properties map[string]struct {
+							Type string `json:"type"`
+						} `json:"properties"`
+					} `json:"schema"`
+				} `json:"json_schema"`
+			}
+			if err := json.Unmarshal(format, &envelope); err != nil {
+				t.Fatalf("decode response_format: %v", err)
+			}
+			if envelope.Type != tc.wantType {
+				t.Errorf("response_format.type = %q, want %q", envelope.Type, tc.wantType)
+			}
+			if tc.wantSchemaName != "" {
+				if envelope.JSONSchema == nil || envelope.JSONSchema.Name != tc.wantSchemaName || !envelope.JSONSchema.Strict {
+					t.Fatalf("json_schema envelope = %+v, want name %q and strict=true", envelope.JSONSchema, tc.wantSchemaName)
+				}
+				if got := envelope.JSONSchema.Schema.Properties["answer"].Type; got != tc.wantSchemaField {
+					t.Errorf("json_schema.schema.properties.answer.type = %q, want %q", got, tc.wantSchemaField)
+				}
+			}
+		})
 	}
 }
