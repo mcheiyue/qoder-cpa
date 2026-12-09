@@ -28,9 +28,8 @@ func TestCosyEventSequenceProducesCompleteChatSSE(t *testing.T) {
 	if err != nil || !emit || !strings.Contains(string(finish), `"finish_reason":"stop"`) {
 		t.Fatalf("finish=%q emit=%v err=%v", finish, emit, err)
 	}
-	done, ok := state.nextTerminal()
-	if !ok || string(done) != "data: [DONE]\n\n" {
-		t.Fatalf("done=%q ok=%v", done, ok)
+	if state.done {
+		t.Fatal("terminal event marked stream done before tail events were consumed")
 	}
 }
 

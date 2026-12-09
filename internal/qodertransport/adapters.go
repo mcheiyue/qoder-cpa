@@ -125,30 +125,30 @@ func (s *handleState) finishChunk() ([]byte, error) {
 	})
 }
 
-func (s *handleState) nextTerminal() ([]byte, bool) {
-	if s.terminal && !s.done {
-		s.done = true
-		return doneSSE(), true
-	}
-	return nil, false
-}
-
 type cosyHandle struct {
 	response *cosy.StreamResponse
 	handleState
 }
 
 func (h *cosyHandle) ReadChunk() ([]byte, error) {
-	if chunk, ok := h.handleState.nextTerminal(); ok {
-		return chunk, nil
-	}
 	if h.handleState.done {
 		return nil, io.EOF
 	}
 	for {
 		event, err := h.response.Parser.ParseContext(h.response.Context)
 		if err != nil {
+			if err == io.EOF && h.handleState.terminal {
+				h.handleState.done = true
+				return doneSSE(), nil
+			}
 			return nil, err
+		}
+		if event.Done {
+			if !h.handleState.terminal {
+				return h.handleState.finishChunk()
+			}
+			h.handleState.done = true
+			return doneSSE(), nil
 		}
 		chunk, emit, err := cosyEventChunk(h.id, h.model, event, &h.handleState)
 		if err != nil || emit {
@@ -165,16 +165,24 @@ type bearerHandle struct {
 }
 
 func (h *bearerHandle) ReadChunk() ([]byte, error) {
-	if chunk, ok := h.handleState.nextTerminal(); ok {
-		return chunk, nil
-	}
 	if h.handleState.done {
 		return nil, io.EOF
 	}
 	for {
 		event, err := h.response.Parser.ParseContext(h.response.Context)
 		if err != nil {
+			if err == io.EOF && h.handleState.terminal {
+				h.handleState.done = true
+				return doneSSE(), nil
+			}
 			return nil, err
+		}
+		if event.Done {
+			if !h.handleState.terminal {
+				return h.handleState.finishChunk()
+			}
+			h.handleState.done = true
+			return doneSSE(), nil
 		}
 		chunk, emit, err := bearerEventChunk(h.id, h.model, event, &h.handleState)
 		if err != nil || emit {

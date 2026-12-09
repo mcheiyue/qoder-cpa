@@ -32,6 +32,9 @@ func cosyEventChunk(id, model string, event cosy.SSEEvent, state *handleState) (
 		}
 		return usageChunk(id, model, event.Usage.PromptTokens, event.Usage.CompletionTokens, event.Usage.TotalTokens, event.Usage.ReasoningTokens, event.Usage.CachedTokens, event.Usage.CacheableTokens, event.Usage.Billable)
 	case cosy.SSETerminal:
+		if state.terminal {
+			return nil, false, nil
+		}
 		chunk, err := state.finishChunk()
 		return chunk, true, err
 	case cosy.SSEError:
@@ -78,6 +81,9 @@ func bearerEventChunk(id, model string, event bearer.SSEEvent, state *handleStat
 		// bearer wire carries no capture fields yet; F6 locks them on the cosy path only.
 		return usageChunk(id, model, event.Usage.PromptTokens, event.Usage.CompletionTokens, event.Usage.TotalTokens, event.Usage.ReasoningTokens, event.Usage.CachedTokens, 0, nil)
 	case bearer.SSETerminal:
+		if state.terminal {
+			return nil, false, nil
+		}
 		chunk, err := state.finishChunk()
 		return chunk, true, err
 	case bearer.SSEError:
