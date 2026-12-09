@@ -29,6 +29,7 @@ type SSEEvent struct {
 	ToolDelta      *ToolDelta
 	Usage          *Usage
 	StreamError    *StreamError
+	Done           bool
 }
 
 // TextDelta carries incremental assistant text.

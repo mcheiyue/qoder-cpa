@@ -115,7 +115,7 @@ func classifyEvent(payload string) SSEEvent {
 	payload = unwrapBody(payload)
 
 	if isTerminal(payload) {
-		return SSEEvent{Type: SSETerminal}
+		return SSEEvent{Type: SSETerminal, Done: true}
 	}
 
 	if ev, ok := classifyError(payload, statusCode); ok {
