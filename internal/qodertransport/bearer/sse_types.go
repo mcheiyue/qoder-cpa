@@ -28,6 +28,7 @@ type SSEEvent struct {
 	ToolDelta      *ToolDelta
 	Usage          *Usage
 	StreamError    *StreamError
+	Done           bool
 	rawID          string
 	rawModel       string
 	rawCreated     int64
