@@ -8,10 +8,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/qoderstream"
+	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/streamlife"
 )
 
 // ErrInvalidTestEndpoint is returned when BaseURL is set without AllowTestEndpoint or with a non-loopback address.
@@ -19,16 +19,17 @@ var ErrInvalidTestEndpoint = errors.New("cosy: BaseURL requires AllowTestEndpoin
 
 // Transport sends COSY-encoded chat requests to a single Qoder endpoint.
 type Transport struct {
-	httpClient *http.Client
-	endpoint   Endpoint
-	machineID  string
-	userID     string
-	orgID      string
-	orgTags    []string
-	dataPolicy string
-	baseURL    string
-	timeout    time.Duration
-	clock      Clock
+	httpClient  *http.Client
+	endpoint    Endpoint
+	machineID   string
+	userID      string
+	orgID       string
+	orgTags     []string
+	dataPolicy  string
+	baseURL     string
+	timeout     time.Duration
+	idleTimeout bool
+	clock       Clock
 }
 
 // Config holds transport configuration.
@@ -54,27 +55,29 @@ func NewTransport(cfg Config) (*Transport, error) {
 	if cfg.BaseURL != "" && (!cfg.AllowTestEndpoint || !isLoopbackURL(cfg.BaseURL)) {
 		return nil, ErrInvalidTestEndpoint
 	}
+	idleTimeout := cfg.Timeout == 0
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
+		cfg.HTTPClient = &http.Client{}
 	}
-	if cfg.Timeout == 0 {
-		cfg.Timeout = 30 * time.Second
+	if idleTimeout {
+		cfg.Timeout = streamlife.DefaultTimeout
 	}
 	clock := cfg.Clock
 	if clock == nil {
 		clock = time.Now
 	}
 	return &Transport{
-		httpClient: cfg.HTTPClient,
-		endpoint:   cfg.Endpoint,
-		baseURL:    cfg.BaseURL,
-		timeout:    cfg.Timeout,
-		clock:      clock,
-		machineID:  cfg.MachineID,
-		userID:     cfg.UserID,
-		orgID:      cfg.OrganizationID,
-		orgTags:    append([]string(nil), cfg.OrganizationTags...),
-		dataPolicy: cfg.DataPolicy,
+		httpClient:  cfg.HTTPClient,
+		endpoint:    cfg.Endpoint,
+		baseURL:     cfg.BaseURL,
+		timeout:     cfg.Timeout,
+		idleTimeout: idleTimeout,
+		clock:       clock,
+		machineID:   cfg.MachineID,
+		userID:      cfg.UserID,
+		orgID:       cfg.OrganizationID,
+		orgTags:     append([]string(nil), cfg.OrganizationTags...),
+		dataPolicy:  cfg.DataPolicy,
 	}, nil
 }
 
@@ -96,34 +99,15 @@ type StreamRequest struct {
 
 // StreamResponse holds the SSE parser for a streaming response.
 type StreamResponse struct {
-	Context context.Context    // internal stream context; use with ParseContext for timeout/cancel
-	Cancel  context.CancelFunc // cancels Context and closes response body
-	Parser  *SSEParser
-	Resp    *http.Response
-	state   *streamCloseState
-}
-
-type streamCloseState struct {
-	mu  sync.Mutex
-	err error
-}
-
-func (s *streamCloseState) close(body io.Closer) {
-	if err := body.Close(); err != nil {
-		s.mu.Lock()
-		if s.err == nil {
-			s.err = err
-		}
-		s.mu.Unlock()
-	}
+	Context   context.Context    // internal stream context; use with ParseContext for timeout/cancel
+	Cancel    context.CancelFunc // cancels Context and closes response body
+	Parser    *SSEParser
+	Resp      *http.Response
+	lifecycle *streamlife.Lifecycle
 }
 
 // CloseError reports a response-body close error observed during cancellation.
-func (r *StreamResponse) CloseError() error {
-	r.state.mu.Lock()
-	defer r.state.mu.Unlock()
-	return r.state.err
-}
+func (r *StreamResponse) CloseError() error { return r.lifecycle.CloseError() }
 
 // Stream sends a COSY-encoded request and returns an SSE parser.
 func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamResponse, error) {
@@ -139,8 +123,9 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 	if t.baseURL != "" {
 		url = strings.TrimRight(t.baseURL, "/") + "/algo/api/v2/service/pro/sse/agent_chat_generation?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1"
 	}
-	// Internal stream context: respects caller's earlier deadline, applies transport timeout.
-	streamCtx, streamCancel := context.WithTimeout(ctx, t.timeout)
+	lifecycle := streamlife.New(ctx, t.timeout, t.idleTimeout)
+	streamCtx := lifecycle.Context()
+	streamCancel := lifecycle.Cancel
 	httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, url, bytes.NewReader(parts.Body))
 	if err != nil {
 		streamCancel()
@@ -193,15 +178,16 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 
 	resp, err := t.httpClient.Do(httpReq)
 	if err != nil {
+		cause := lifecycle.Err()
 		streamCancel()
-		if streamCtx.Err() != nil {
-			return nil, streamCtx.Err()
+		if cause != nil {
+			return nil, cause
 		}
 		return nil, fmt.Errorf("cosy: HTTP request: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		streamCancel()
-		body, readErr := readAndClose(resp.Body)
+		body, readErr := readAndClose(lifecycle.WrapBody(resp.Body))
+		lifecycle.Complete()
 		return nil, &HTTPError{
 			StatusCode:    resp.StatusCode,
 			category:      classifyHTTPStatus(resp.StatusCode),
@@ -213,28 +199,26 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 	// Validate Content-Type is text/event-stream (allow charset).
 	ct := resp.Header.Get("Content-Type")
 	if !isTextEventStream(ct) {
-		streamCancel()
-		if err := drainAndClose(resp.Body); err != nil {
+		if err := drainAndClose(lifecycle.WrapBody(resp.Body)); err != nil {
+			lifecycle.Complete()
 			return nil, fmt.Errorf("cosy: close invalid response: %w", err)
 		}
+		lifecycle.Complete()
 		return nil, &InvalidContentTypeError{ContentType: ct}
 	}
-	state := &streamCloseState{}
-	stopClose := context.AfterFunc(streamCtx, func() { state.close(resp.Body) })
-	var closeOnce sync.Once
-	cancel := func() {
-		closeOnce.Do(func() {
-			streamCancel()
-			state.close(resp.Body)
-			stopClose()
-		})
-	}
+	resp.Body = lifecycle.WrapBody(resp.Body)
 	return &StreamResponse{
 		Context: streamCtx,
-		Cancel:  cancel,
-		Parser:  NewSSEParser(resp.Body),
-		Resp:    resp,
-		state:   state,
+		Cancel:  lifecycle.Cancel,
+		Parser: newSSEParser(resp.Body, func(err error) {
+			if err == nil {
+				lifecycle.Complete()
+			} else {
+				lifecycle.Fail(err)
+			}
+		}),
+		Resp:      resp,
+		lifecycle: lifecycle,
 	}, nil
 }
 
