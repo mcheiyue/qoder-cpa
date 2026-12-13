@@ -32,6 +32,7 @@ type SSEEvent struct {
 	rawID          string
 	rawModel       string
 	rawCreated     int64
+	TerminalJSON   string
 	finishReason   string
 	hasFinish      bool
 }

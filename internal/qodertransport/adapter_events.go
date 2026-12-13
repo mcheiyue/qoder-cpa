@@ -35,7 +35,7 @@ func cosyEventChunk(id, model string, event cosy.SSEEvent, state *handleState) (
 		if state.terminal {
 			return nil, false, nil
 		}
-		chunk, err := state.finishChunk()
+		chunk, err := state.finishChunk(event.TerminalJSON)
 		return chunk, true, err
 	case cosy.SSEError:
 		if event.StreamError == nil {
@@ -84,7 +84,7 @@ func bearerEventChunk(id, model string, event bearer.SSEEvent, state *handleStat
 		if state.terminal {
 			return nil, false, nil
 		}
-		chunk, err := state.finishChunk()
+		chunk, err := state.finishChunk(event.TerminalJSON)
 		return chunk, true, err
 	case bearer.SSEError:
 		if event.StreamError == nil {

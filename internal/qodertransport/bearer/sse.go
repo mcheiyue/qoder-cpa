@@ -245,6 +245,7 @@ func classifyChoices(raw string) SSEEvent {
 	for _, ch := range wc.Choices {
 		if ch.FinishReason != nil {
 			ev.Type = SSETerminal
+			ev.TerminalJSON = raw
 			ev.finishReason = *ch.FinishReason
 			ev.hasFinish = true
 			return ev

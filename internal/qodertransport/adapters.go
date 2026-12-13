@@ -2,6 +2,7 @@ package qodertransport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -116,13 +117,20 @@ type handleState struct {
 	done     bool
 }
 
-func (s *handleState) finishChunk() ([]byte, error) {
-	reason := "stop"
+func (s *handleState) finishChunk(raw string) ([]byte, error) {
+	// 末帧可以同时携带正文、工具参数和用量，只有单独的 DONE 需要合成 stop。
+	var chunk chatChunk
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
+			return nil, err
+		}
+	} else {
+		reason := "stop"
+		chunk.Choices = []chatChoice{{FinishReason: &reason}}
+	}
+	chunk.ID, chunk.Object, chunk.Model = s.id, "chat.completion.chunk", s.model
 	s.terminal = true
-	return marshalSSE(chatChunk{
-		ID: s.id, Object: "chat.completion.chunk", Model: s.model,
-		Choices: []chatChoice{{Index: 0, Delta: chatDelta{}, FinishReason: &reason}},
-	})
+	return marshalSSE(chunk)
 }
 
 type cosyHandle struct {
@@ -145,7 +153,7 @@ func (h *cosyHandle) ReadChunk() ([]byte, error) {
 		}
 		if event.Done {
 			if !h.handleState.terminal {
-				return h.handleState.finishChunk()
+				return h.handleState.finishChunk("")
 			}
 			h.handleState.done = true
 			return doneSSE(), nil
@@ -179,7 +187,7 @@ func (h *bearerHandle) ReadChunk() ([]byte, error) {
 		}
 		if event.Done {
 			if !h.handleState.terminal {
-				return h.handleState.finishChunk()
+				return h.handleState.finishChunk("")
 			}
 			h.handleState.done = true
 			return doneSSE(), nil

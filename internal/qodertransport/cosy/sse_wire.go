@@ -133,6 +133,9 @@ func classifyEvent(payload string) SSEEvent {
 	}
 
 	if ev, ok := classifyUsage(payload); ok {
+		if choice := classifyChoices(payload); choice.Type == SSETerminal {
+			return choice
+		}
 		return ev
 	}
 
@@ -189,7 +192,7 @@ func classifyChoices(raw string) SSEEvent {
 	}
 	for _, ch := range wc.Choices {
 		if ch.FinishReason != nil {
-			return SSEEvent{Type: SSETerminal}
+			return SSEEvent{Type: SSETerminal, TerminalJSON: raw}
 		}
 		d := ch.Delta
 		if d.ReasoningContent != nil && *d.ReasoningContent != "" {

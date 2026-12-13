@@ -117,27 +117,51 @@ func (s executorService) executeStream(ctx context.Context, req rpcExecutorReque
 	if err != nil {
 		return pluginapi.ExecutorStreamResponse{}, err
 	}
-	go s.pumpStream(req.StreamID, handle, estimatePayloadTokens(req.Payload))
+	path, _ := req.Metadata["request_path"].(string)
+	go s.pumpStream(req.StreamID, handle, estimatePayloadTokens(req.Payload), path)
 	return pluginapi.ExecutorStreamResponse{Headers: http.Header{"Content-Type": {"text/event-stream"}}}, nil
 }
 
-func (s executorService) pumpStream(streamID string, handle qodertransport.StreamHandle, inputTokens int) {
+func (s executorService) pumpStream(streamID string, handle qodertransport.StreamHandle, inputTokens int, path string) {
 	defer handle.Cancel()
+	send := func(payload []byte) error {
+		_, err := s.hostCall(pluginabi.MethodHostStreamEmit, map[string]any{"stream_id": streamID, "payload": payload})
+		return err
+	}
+	firstResponse := path == "/v1/responses"
+	emit := func(payload []byte) error {
+		// CPA v8.1.19 初始化 Responses 时会清空首帧用量，先用同一 ID 初始化。
+		if firstResponse {
+			firstResponse = false
+			var frame map[string]json.RawMessage
+			if json.Unmarshal(payload, &frame) == nil && frame["usage"] != nil {
+				delete(frame, "usage")
+				frame["choices"] = json.RawMessage(`[]`)
+				start, err := json.Marshal(frame)
+				if err != nil {
+					return err
+				}
+				if err := send(start); err != nil {
+					return err
+				}
+			}
+		}
+		// CPA 的 Claude 转换器只接收 data: 行。
+		if path == "/v1/messages" {
+			payload = append([]byte("data: "), payload...)
+		}
+		return send(payload)
+	}
 	tracker := streamUsageTracker{inputTokens: inputTokens}
+	var terminalChunk []byte
+	finishReason := ""
 	for {
 		chunk, err := handle.ReadChunk()
 		if err != nil {
 			if err == io.EOF {
-				if usage, ok := tracker.estimatedChunk(); ok {
-					if _, emitErr := s.hostCall(pluginabi.MethodHostStreamEmit, map[string]any{"stream_id": streamID, "payload": usage}); emitErr != nil {
-						s.closeStream(streamID, emitErr)
-						return
-					}
-				}
-				s.closeStream(streamID, nil)
-			} else {
-				s.closeStream(streamID, err)
+				break
 			}
+			s.closeStream(streamID, err)
 			return
 		}
 		payload, done, err := executorStreamPayload(chunk)
@@ -146,54 +170,71 @@ func (s executorService) pumpStream(streamID string, handle qodertransport.Strea
 			return
 		}
 		if done {
+			break
+		}
+		if reason := tracker.observe(payload); reason != "" {
+			terminalChunk = payload
+			finishReason = reason
 			continue
 		}
-		tracker.observe(payload)
-		if _, err := s.hostCall(pluginabi.MethodHostStreamEmit, map[string]any{"stream_id": streamID, "payload": payload}); err != nil {
+		if err := emit(payload); err != nil {
 			s.closeStream(streamID, err)
 			return
 		}
 	}
+	if !tracker.hasAnswer && requiresAnswer(finishReason) {
+		s.closeStream(streamID, errEmptyChatCompletion)
+		return
+	}
+	if usage, ok := tracker.estimatedChunk(); ok {
+		if err := emit(usage); err != nil {
+			s.closeStream(streamID, err)
+			return
+		}
+	}
+	if terminalChunk != nil {
+		if err := emit(terminalChunk); err != nil {
+			s.closeStream(streamID, err)
+			return
+		}
+	}
+	s.closeStream(streamID, nil)
 }
 
 type streamUsageTracker struct {
 	inputTokens  int
 	outputTokens int
 	realUsage    bool
+	hasAnswer    bool
 }
 
-func (t *streamUsageTracker) observe(payload []byte) {
-	var chunk struct {
-		Usage *struct {
-			PromptTokens int `json:"prompt_tokens"`
-		} `json:"usage"`
-		Choices []struct {
-			Delta struct {
-				Content          string `json:"content"`
-				ReasoningContent string `json:"reasoning_content"`
-				ToolCalls        []struct {
-					Function struct {
-						Name      string `json:"name"`
-						Arguments string `json:"arguments"`
-					} `json:"function"`
-				} `json:"tool_calls"`
-			} `json:"delta"`
-		} `json:"choices"`
-	}
+func (t *streamUsageTracker) observe(payload []byte) string {
+	var chunk aggregateChunk
 	if json.Unmarshal(payload, &chunk) != nil {
-		return
+		return ""
 	}
 	if chunk.Usage != nil {
 		t.realUsage = true
 	}
+	finishReason := ""
 	for _, choice := range chunk.Choices {
+		if strings.TrimSpace(choice.Delta.Content) != "" {
+			t.hasAnswer = true
+		}
+		if choice.FinishReason != nil {
+			finishReason = *choice.FinishReason
+		}
 		t.outputTokens += estimatePayloadTokens([]byte(choice.Delta.Content))
 		t.outputTokens += estimatePayloadTokens([]byte(choice.Delta.ReasoningContent))
 		for _, tool := range choice.Delta.ToolCalls {
+			if strings.TrimSpace(tool.Function.Name) != "" {
+				t.hasAnswer = true
+			}
 			t.outputTokens += estimatePayloadTokens([]byte(tool.Function.Name))
 			t.outputTokens += estimatePayloadTokens([]byte(tool.Function.Arguments))
 		}
 	}
+	return finishReason
 }
 
 func (t streamUsageTracker) estimatedChunk() ([]byte, bool) {

@@ -9,7 +9,10 @@ import (
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport"
 )
 
-var errIncompleteChatStream = errors.New("qoder executor: stream ended without [DONE]")
+var (
+	errIncompleteChatStream = errors.New("qoder executor: stream ended without [DONE]")
+	errEmptyChatCompletion  = errors.New("qoder executor: completion ended without an answer")
+)
 
 type aggregateChunk struct {
 	ID      string            `json:"id"`
@@ -119,6 +122,16 @@ func aggregateChat(handle qodertransport.StreamHandle, inputTokens int) ([]byte,
 			result.Choices[0].Message.ToolCalls = append(result.Choices[0].Message.ToolCalls, *tool)
 		}
 	}
+	hasAnswer := strings.TrimSpace(result.Choices[0].Message.Content) != ""
+	for _, tool := range result.Choices[0].Message.ToolCalls {
+		if strings.TrimSpace(tool.Function.Name) != "" {
+			hasAnswer = true
+			break
+		}
+	}
+	if requiresAnswer(result.Choices[0].FinishReason) && !hasAnswer {
+		return nil, errEmptyChatCompletion
+	}
 	if result.Usage == nil {
 		outputTokens := estimatePayloadTokens([]byte(result.Choices[0].Message.Content))
 		outputTokens += estimatePayloadTokens([]byte(result.Choices[0].Message.ReasoningContent))
@@ -134,6 +147,15 @@ func aggregateChat(handle qodertransport.StreamHandle, inputTokens int) ([]byte,
 		}
 	}
 	return json.Marshal(result)
+}
+
+func requiresAnswer(finishReason string) bool {
+	switch finishReason {
+	case "", "stop", "tool_calls":
+		return true
+	default:
+		return false
+	}
 }
 
 func applyAggregateChunk(result *aggregateResult, tools map[int]*aggregateToolCall, event aggregateChunk) {

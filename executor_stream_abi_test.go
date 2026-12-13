@@ -95,7 +95,7 @@ func TestExecutorStreamCloseCarriesStructuredUpstreamError(t *testing.T) {
 		{"queue", &qodertransport.StreamBusinessError{Code: 10605, Category: "queue_unavailable", Queue: &qoderstream.QueuePayload{RetryAfterSeconds: 30}}, "queue_unavailable", 502, 30},
 		{"truncated", cosy.ErrMissingTerminal, "upstream_error", 502, 0},
 		{"canceled", context.Canceled, "client_canceled", 499, 0},
-		{"complete", io.EOF, "", 0, 0},
+		{"empty EOF", io.EOF, "upstream_error", 502, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var result struct {
@@ -121,7 +121,7 @@ func TestExecutorStreamCloseCarriesStructuredUpstreamError(t *testing.T) {
 				return json.RawMessage(`{}`), nil
 			})
 			handle := &streamErrorHandle{err: tc.err}
-			service.pumpStream("stream-1", handle, 0)
+			service.pumpStream("stream-1", handle, 0, "")
 			if emits != 0 || closes != 1 || !handle.cancelled || result.StreamID != "stream-1" {
 				t.Fatalf("emits=%d closes=%d canceled=%v stream=%q", emits, closes, handle.cancelled, result.StreamID)
 			}

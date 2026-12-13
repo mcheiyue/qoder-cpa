@@ -121,8 +121,18 @@ func TestExecutorEstimatesUsageWhenUpstreamOmitsIt(t *testing.T) {
 }
 
 func TestExecutorExecuteStreamEmitsAndCloses(t *testing.T) {
+	t.Run("chat", func(t *testing.T) { checkStreamFrames(t, "/v1/chat/completions", false, false) })
+	t.Run("responses", func(t *testing.T) { checkStreamFrames(t, "/v1/responses", false, false) })
+	t.Run("responses-first-usage", func(t *testing.T) { checkStreamFrames(t, "/v1/responses", false, true) })
+	t.Run("claude", func(t *testing.T) { checkStreamFrames(t, "/v1/messages", true, false) })
+}
+
+func checkStreamFrames(t *testing.T, path string, framed, usageFirst bool) {
 	cancelled := make(chan struct{})
 	handle := &fakeChatHandle{chunks: executorChatChunks(), cancelCh: cancelled}
+	if usageFirst {
+		handle.chunks = completionChunks(`{"id":"cmpl-first","choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"total_tokens":17}}`, "[DONE]")
+	}
 	transport := &fakeChatTransport{handle: handle}
 	var emitted [][]byte
 	closed := make(chan struct{})
@@ -137,7 +147,9 @@ func TestExecutorExecuteStreamEmitsAndCloses(t *testing.T) {
 		return json.RawMessage(`{}`), nil
 	})
 
-	response, err := service.executeStream(context.Background(), executorRequest(t, true))
+	req := executorRequest(t, true)
+	req.Metadata = map[string]any{"request_path": path}
+	response, err := service.executeStream(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +157,18 @@ func TestExecutorExecuteStreamEmitsAndCloses(t *testing.T) {
 		t.Fatalf("headers=%v", response.Headers)
 	}
 	<-closed
-	if len(emitted) != len(handle.chunks)-1 || !json.Valid(emitted[0]) || strings.HasPrefix(string(emitted[0]), "data:") {
+	if usageFirst {
+		if len(emitted) != 2 || !strings.Contains(string(emitted[0]), `"id":"cmpl-first"`) || !strings.Contains(string(emitted[0]), `"choices":[]`) || strings.Contains(string(emitted[0]), `"usage"`) || !strings.Contains(string(emitted[1]), `"total_tokens":17`) {
+			t.Fatalf("first usage frames=%q", emitted)
+		}
+	} else if len(emitted) != len(handle.chunks)-1 {
 		t.Fatalf("emitted=%q", emitted)
+	}
+	for _, chunk := range emitted {
+		body, hasPrefix := strings.CutPrefix(string(chunk), "data: ")
+		if hasPrefix != framed || !json.Valid([]byte(body)) {
+			t.Fatalf("path=%s frame=%q", path, chunk)
+		}
 	}
 	select {
 	case <-cancelled:

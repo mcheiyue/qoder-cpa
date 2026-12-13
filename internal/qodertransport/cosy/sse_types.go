@@ -30,6 +30,7 @@ type SSEEvent struct {
 	Usage          *Usage
 	StreamError    *StreamError
 	Done           bool
+	TerminalJSON   string
 }
 
 // TextDelta carries incremental assistant text.
