@@ -47,11 +47,11 @@ func classifyExecutorError(err error) *executorFailure {
 	}
 	var bearerHTTP *bearer.HTTPError
 	if errors.As(err, &bearerHTTP) {
-		return httpFailure(bearerHTTP.StatusCode, bearerHTTP.RetryAfterSec, bearerHTTP.Error(), err)
+		return httpFailure(bearerHTTP.StatusCode, bearerHTTP.RetryAfterSec, bearerHTTP.Error(), string(bearerHTTP.Category()), err)
 	}
 	var cosyHTTP *cosy.HTTPError
 	if errors.As(err, &cosyHTTP) {
-		return httpFailure(cosyHTTP.StatusCode, cosyHTTP.RetryAfterSec, cosyHTTP.Error(), err)
+		return httpFailure(cosyHTTP.StatusCode, cosyHTTP.RetryAfterSec, cosyHTTP.Error(), string(cosyHTTP.Category()), err)
 	}
 	if errors.Is(err, context.Canceled) {
 		return &executorFailure{code: "client_canceled", message: "request canceled", status: 499, cause: err}
@@ -64,12 +64,17 @@ func classifyExecutorError(err error) *executorFailure {
 
 // httpFailure maps a transport HTTP error to a safe outward code and appends
 // any parsed Retry-After wait to the message.
-func httpFailure(status, retrySec int, msg string, cause error) *executorFailure {
+func httpFailure(status, retrySec int, msg, category string, cause error) *executorFailure {
 	if retrySec > 0 {
 		msg += " retry_after=" + strconv.Itoa(retrySec) + "s"
 	}
+	code := qoderstream.StatusCategory(status)
+	if category == qoderstream.CatRateLimited {
+		status = http.StatusTooManyRequests
+		code = qoderstream.CatRateLimited
+	}
 	return &executorFailure{
-		code:       qoderstream.StatusCategory(status),
+		code:       code,
 		message:    msg,
 		status:     status,
 		retryAfter: retrySec,

@@ -188,9 +188,13 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 	if resp.StatusCode != http.StatusOK {
 		body, readErr := readAndClose(lifecycle.WrapBody(resp.Body))
 		lifecycle.Complete()
+		category := classifyHTTPStatus(resp.StatusCode)
+		if qoderstream.IsQuotaHTTPError(resp.StatusCode, body) {
+			category = CatRateLimited
+		}
 		return nil, &HTTPError{
 			StatusCode:    resp.StatusCode,
-			category:      classifyHTTPStatus(resp.StatusCode),
+			category:      category,
 			detail:        summarizeErrorBody(body),
 			readErr:       readErr,
 			RetryAfterSec: qoderstream.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),

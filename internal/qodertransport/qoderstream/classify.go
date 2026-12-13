@@ -48,6 +48,8 @@ func ClassifyBusiness(code int, message, raw string) (string, *QueuePayload) {
 	switch {
 	case code == 10605:
 		return CatQueueUnavailable, q
+	case code == 105:
+		return "access_denied", q
 	case q != nil && (q.RetryAfterSeconds > 0 || q.WaitTime > 0 || q.QueueType != "" || !q.ServiceAvailable || q.IsQueued):
 		// Queue-shaped payload without a recognizable code is still a queue
 		// rejection — never quota exhaustion.
@@ -57,7 +59,7 @@ func ClassifyBusiness(code int, message, raw string) (string, *QueuePayload) {
 	}
 	lower := strings.ToLower(message)
 	switch {
-	case strings.Contains(lower, "billing daily count exceeded"):
+	case code != 110 && isQuotaMessage(lower):
 		return CatDailyLimit, q
 	case strings.Contains(lower, "no usable plan or allowance"):
 		return CatPlanRequired, q
@@ -69,6 +71,46 @@ func ClassifyBusiness(code int, message, raw string) (string, *QueuePayload) {
 		return StatusCategory(code), q
 	}
 	return SafeErrorCategory(message), q
+}
+
+// IsQuotaHTTPError identifies known quota messages on authentication-shaped
+// HTTP responses without reclassifying credential errors or ordinary content.
+func IsQuotaHTTPError(status int, raw []byte) bool {
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return false
+	}
+	var body struct {
+		Code    json.RawMessage `json:"code"`
+		Message string          `json:"message"`
+		Error   *struct {
+			Code    json.RawMessage `json:"code"`
+			Message string          `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return isQuotaMessage(strings.ToLower(string(raw)))
+	}
+	if isAuthOrOtherBusinessCode(body.Code) || body.Error != nil && isAuthOrOtherBusinessCode(body.Error.Code) {
+		return false
+	}
+	if isQuotaMessage(strings.ToLower(body.Message)) {
+		return true
+	}
+	return body.Error != nil && isQuotaMessage(strings.ToLower(body.Error.Message))
+}
+
+func isAuthOrOtherBusinessCode(raw json.RawMessage) bool {
+	code := strings.TrimSpace(string(raw))
+	if len(code) >= 2 && code[0] == '"' && code[len(code)-1] == '"' {
+		code = code[1 : len(code)-1]
+	}
+	return code == "105" || code == "110"
+}
+
+func isQuotaMessage(lower string) bool {
+	return strings.Contains(lower, "billing daily count exceeded") ||
+		strings.Contains(lower, "daily allowance exhausted") ||
+		strings.Contains(lower, "user quota exhausted")
 }
 
 // CatRateLimited mirrors the legacy category string used across transports.

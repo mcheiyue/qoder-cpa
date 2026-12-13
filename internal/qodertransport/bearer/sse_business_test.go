@@ -50,3 +50,36 @@ func TestSSEParser_BusinessError5xx(t *testing.T) {
 		t.Fatalf("event=%+v", evt)
 	}
 }
+
+func TestSSEParser_QuotaClassificationPreservesAuthenticationAndContent(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		kind    SSEEventType
+		code    int
+		message string
+	}{
+		{"daily allowance", `{"code":10010,"message":"Daily allowance exhausted"}`, SSEError, 10010, "daily_limit_exceeded"},
+		{"user quota", `{"code":10010,"message":"user quota exhausted"}`, SSEError, 10010, "daily_limit_exceeded"},
+		{"authentication code wins", `{"code":105,"message":"Daily allowance exhausted"}`, SSEError, 105, "access_denied"},
+		{"other business code unchanged", `{"code":110,"message":"Daily allowance exhausted"}`, SSEError, 110, "upstream_error"},
+		{"ordinary response content", `{"choices":[{"delta":{"content":"Daily allowance exhausted"}}]}`, SSETextDelta, 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evt := parseBusinessTest(t, tt.payload)
+			if evt.Type != tt.kind {
+				t.Fatalf("event type: got %v, want %v", evt.Type, tt.kind)
+			}
+			if tt.kind == SSETextDelta {
+				if evt.TextDelta == nil || evt.TextDelta.Content != "Daily allowance exhausted" {
+					t.Fatalf("content delta: %+v", evt.TextDelta)
+				}
+				return
+			}
+			if evt.StreamError == nil || evt.StreamError.Code != tt.code || evt.StreamError.Message != tt.message {
+				t.Fatalf("stream error: %+v", evt.StreamError)
+			}
+		})
+	}
+}

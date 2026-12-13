@@ -64,6 +64,28 @@ func TestClassifyBusiness_DailyCountExceeded(t *testing.T) {
 	}
 }
 
+func TestClassifyBusiness_QuotaTextAndAuthenticationCodePriority(t *testing.T) {
+	tests := []struct {
+		name    string
+		code    int
+		message string
+		want    string
+	}{
+		{"daily allowance", 10010, "Daily allowance exhausted", CatDailyLimit},
+		{"user quota", 10010, "user quota exhausted", CatDailyLimit},
+		{"authentication code wins", 105, "Daily allowance exhausted", "access_denied"},
+		{"unrelated business code stays unchanged", 110, "Daily allowance exhausted", "upstream_error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cat, _ := ClassifyBusiness(tt.code, tt.message, `{}`)
+			if cat != tt.want {
+				t.Errorf("category: got %q, want %q", cat, tt.want)
+			}
+		})
+	}
+}
+
 func TestClassifyBusiness_NoUsablePlan(t *testing.T) {
 	cat, _ := ClassifyBusiness(10011, "no usable plan or allowance", `{}`)
 	if cat != CatPlanRequired {

@@ -165,6 +165,13 @@ func TestClassifyExecutorError_CosyHTTP429RateLimitedWithRetryAfter(t *testing.T
 	}
 }
 
+func TestHTTPFailureMapsQuotaCategoryTo429(t *testing.T) {
+	f := httpFailure(403, 17, "quota exhausted", string(bearer.CatRateLimited), nil)
+	if f.code != "rate_limited" || f.status != 429 || f.retryAfter != 17 {
+		t.Fatalf("got code=%q status=%d retry_after=%d, want rate_limited/429/17", f.code, f.status, f.retryAfter)
+	}
+}
+
 func TestClassifyExecutorError_HTTPRetryAfterFieldZeroWhenAbsent(t *testing.T) {
 	f := classifyExecutorError(&bearer.HTTPError{StatusCode: 403})
 	if f == nil {
