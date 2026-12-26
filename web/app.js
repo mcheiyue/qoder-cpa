@@ -478,7 +478,7 @@
     var borrowed = !stored && API.borrowedKey();
     var title = stored ? '已保存管理密钥' : borrowed ? '正在借用 CPA 面板密钥' : '未连接';
     var text = stored
-      ? '密钥保存在本机浏览器，请求只发往同源 /v0/management。'
+      ? '密钥保存在本机浏览器，请求只发往同源管理接口。'
       : borrowed
         ? '检测到 CPA 面板已保存的密钥；也可以在这里改为插件自留密钥。'
         : '填入 CPA Management Key 后才能读取账号、模型与活动。';
@@ -495,7 +495,7 @@
       '<div class="section"><div class="section-head"><div><h2>诊断摘要</h2><p>不保存请求体或凭据</p></div></div>' +
       '<ul class="diagnostic-list"><li><span>执行协议</span><strong>Chat Completions，CPA 内部格式兼容 openai</strong></li>' +
       '<li><span>上游错误</span><strong>透传 HTTP 状态与脱敏 code/type/message</strong></li>' +
-      '<li><span>管理接口</span><strong>/v0/management</strong></li>' +
+      '<li><span>管理接口</span><strong>/v0/management 与 /v8/management</strong></li>' +
       '<li><span>最近操作</span><strong id="diagnostic-status">' + V.escapeHTML(state.lastAction) + '</strong></li></ul></div>' +
       '</div></section>';
     updateKeyUI();
@@ -698,7 +698,7 @@
     button.disabled = true;
     setEditStatus('正在保存优先级…');
     try {
-      await API.api('/auth-files/fields', {
+      await API.builtInApi('/credentials/fields', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name, priority: priority })
       });
@@ -797,7 +797,7 @@
     var button = $('delete-confirm');
     button.disabled = true;
     try {
-      await API.api('/auth-files?name=' + encodeURIComponent(name), { method: 'DELETE' });
+      await API.builtInApi('/credentials?name=' + encodeURIComponent(name), { method: 'DELETE' });
       closeDeleteDialog();
       closeAccountDialog(false);
       if (auth) state.drafts.delete(auth);
@@ -864,7 +864,9 @@
     start.textContent = '等待授权…';
     loginStatus.textContent = '正在启动授权…';
     try {
-      var body = await API.api('/qoder-auth-url' + (region === 'cn' ? '?region=cn' : ''));
+      var authQuery = new URLSearchParams({ provider: 'qoder', is_webui: 'true' });
+      if (region === 'cn') authQuery.set('region', 'cn');
+      var body = await API.builtInApi('/oauth/auth-url?' + authQuery.toString());
       if (generation !== pollGeneration) return;
       if (!body.url) throw new Error(body.error || '无法启动登录');
       var loginURL;
@@ -885,7 +887,7 @@
         if (Date.now() >= pollDeadline) { stopLoginPolling('授权等待已超时，请重新发起登录。'); return; }
         try {
           var authState = body.state;
-          var result = await API.api('/get-auth-status?state=' + encodeURIComponent(authState));
+          var result = await API.builtInApi('/oauth/status?state=' + encodeURIComponent(authState));
           if (generation !== pollGeneration) return;
           if (Date.now() >= pollDeadline) { stopLoginPolling('授权等待已超时，请重新发起登录。'); return; }
           if (result.status === 'ok') {

@@ -30,7 +30,14 @@ async ownerPage => {
     let modelsStatus = 200;
     let profileCalls = 0;
     let profileWrites = [];
+    let priorityWrites = [];
     let deleteCalls = 0;
+    let deleteRequests = [];
+    let oauthStarts = [];
+    let oauthPolls = 0;
+    let oauthURL = 'javascript:alert(1)';
+    let oauthStatuses = [];
+    let legacyCalls = 0;
     let popupCount = 0;
     const holders = {};
     context.on('page', popup => { popupCount++; popup.close(); });
@@ -80,11 +87,26 @@ async ownerPage => {
       await page.waitForFunction(() => !document.querySelector('#account-dialog').open);
     };
 
-    await page.route('**/v0/management/**', async route => {
+    await page.route('**/management/**', async route => {
       const request = route.request();
       const url = new URL(request.url());
       const path = url.pathname;
+      const version = (path.match(/\/(v\d+)\/management\//) || [])[1];
       let which = null;
+      if (version === 'v8' && path.endsWith('/credentials/fields') && request.method() === 'PATCH') {
+        which = 'fields';
+        priorityWrites.push(JSON.parse(request.postData() || '{}'));
+      } else if (version === 'v8' && path.endsWith('/credentials') && request.method() === 'DELETE') {
+        which = 'delete';
+        deleteRequests.push({ method: request.method(), path, name: url.searchParams.get('name') });
+      } else if (version === 'v8' && path.endsWith('/oauth/auth-url')) {
+        which = 'oauth-start';
+        oauthStarts.push({ method: request.method(), query: Object.fromEntries(url.searchParams.entries()) });
+      } else if (version === 'v8' && path.endsWith('/oauth/status')) {
+        which = 'oauth-poll';
+        oauthPolls++;
+      }
+      if (version === 'v0' && (path.endsWith('/auth-files/fields') || path.endsWith('/auth-files') || path.endsWith('/qoder-auth-url') || path.endsWith('/get-auth-status'))) legacyCalls++;
       if (path.endsWith('/qoder/accounts')) which = 'accounts';
       else if (path.endsWith('/qoder/models')) which = 'models';
       else if (path.endsWith('/qoder/accounts/activity/fetch')) which = 'activity';
@@ -92,8 +114,6 @@ async ownerPage => {
       else if (path.endsWith('/qoder/accounts/quota/refresh')) which = 'quota';
       else if (path.endsWith('/qoder/accounts/campaigns/refresh')) which = 'campaigns';
       else if (path.endsWith('/qoder/accounts/campaigns/claim')) which = 'claim';
-      else if (path.endsWith('/auth-files/fields')) which = 'fields';
-      else if (path.endsWith('/auth-files') && request.method() === 'DELETE') which = 'delete';
 
       const accountsSnapshot = accounts.slice();
       const modelsSnapshot = models.slice();
@@ -114,20 +134,32 @@ async ownerPage => {
         await route.fulfill({ json: { models: modelsSnapshot } });
         return;
       }
+      if (version === 'v8' && path.endsWith('/credentials/fields') && request.method() === 'PATCH') {
+        await route.fulfill({ json: {} });
+        return;
+      }
+      if (version === 'v8' && path.endsWith('/credentials') && request.method() === 'DELETE') {
+        deleteCalls++;
+        const name = url.searchParams.get('name');
+        accounts = accounts.filter(account => account.name !== name);
+        await route.fulfill({ json: {} });
+        return;
+      }
+      if (version === 'v8' && path.endsWith('/oauth/auth-url')) {
+        await route.fulfill({ json: { url: oauthURL, state: 'synthetic-oauth-state' } });
+        return;
+      }
+      if (version === 'v8' && path.endsWith('/oauth/status')) {
+        oauthStatuses.push(url.searchParams.get('state'));
+        await route.fulfill({ json: { status: 'ok' } });
+        return;
+      }
       if (path.endsWith('/qoder/accounts/profile')) {
         await route.fulfill({ status: profileStatus, json: profileStatus === 200 ? {} : { error: 'synthetic refusal' } });
         return;
       }
       if (path.endsWith('/qoder/accounts/quota/refresh')) {
         await route.fulfill({ json: {} });
-        return;
-      }
-      if (path.endsWith('/qoder-auth-url')) {
-        await route.fulfill({ json: { url: 'javascript:alert(1)', state: 'synthetic' } });
-        return;
-      }
-      if (path.endsWith('/get-auth-status')) {
-        await route.fulfill({ json: { status: 'pending' } });
         return;
       }
       if (path.endsWith('/qoder/accounts/campaigns/refresh')) {
@@ -140,17 +172,6 @@ async ownerPage => {
       }
       if (path.endsWith('/qoder/accounts/activity/fetch')) {
         await route.fulfill({ json: { total_credits: 801, peak_credits: 90, cumulative_days: 14, current_streak: 4, max_streak: 8, last_active_date: '2026-11-24', synced_at: '2026-11-25T00:00:00Z' } });
-        return;
-      }
-      if (path.endsWith('/auth-files/fields')) {
-        await route.fulfill({ json: {} });
-        return;
-      }
-      if (path.endsWith('/auth-files') && request.method() === 'DELETE') {
-        deleteCalls++;
-        const name = url.searchParams.get('name');
-        accounts = accounts.filter(account => account.name !== name);
-        await route.fulfill({ json: {} });
         return;
       }
       await route.fulfill({ json: {} });
@@ -293,6 +314,7 @@ async ownerPage => {
         selected: document.querySelector('#g1-auth').value
       }));
       check('account removal invalidates the in-flight activity result', stale.credits === '尚未查询' && stale.seat === '尚未查询' && stale.claim === '等待操作' && stale.selected === 'bob-auth', stale);
+      check('account removal uses v8 DELETE credentials', deleteRequests.some(request => request.method === 'DELETE' && request.path.endsWith('/v8/management/credentials') && request.name === 'qoder-alice.json'), { deleteRequests });
     } catch (error) { failures.push({ name: 'account removal invalidates the in-flight activity result', detail: String(error) }); }
 
     try {
@@ -379,9 +401,16 @@ async ownerPage => {
       await page.locator('#login-dialog[open]').waitFor();
       await page.locator('#login-start').click();
       await page.waitForFunction(() => document.querySelector('#login-status').textContent.includes('协议不受支持'));
-      check('unsafe OAuth URL never opens', popupCount === 0, { popupCount });
+      check('unsafe OAuth URL never opens', popupCount === 0 && oauthStarts.some(start => start.method === 'GET' && start.query.provider === 'qoder' && start.query.is_webui === 'true') && oauthPolls === 0, { popupCount, oauthStarts, oauthPolls });
       await page.locator('#login-dialog-close').click();
       await page.waitForFunction(() => !document.querySelector('#login-dialog').open);
+
+      oauthURL = 'https://qoder.example.invalid/oauth';
+      await page.locator('#login').click();
+      await page.locator('#login-dialog[open]').waitFor();
+      await page.locator('#login-start').click();
+      await page.waitForFunction(() => !document.querySelector('#login-dialog').open);
+      check('OAuth startup and polling use v8 endpoints', oauthStarts.length >= 2 && oauthPolls >= 1 && oauthStatuses.includes('synthetic-oauth-state') && legacyCalls === 0, { oauthStarts, oauthPolls, oauthStatuses, legacyCalls });
     } catch (error) { failures.push({ name: 'unsafe OAuth URL never opens', detail: String(error) }); }
 
     accounts = baseAccounts.slice();
@@ -622,6 +651,7 @@ async ownerPage => {
       await openAccount('alice-auth');
       const reopened = await page.evaluate(() => document.querySelector('#edit-priority').value);
       check('late priority save does not clobber a newer draft', late.input === '28' && reopened === '27', { late, reopened });
+      check('priority save uses v8 PATCH credentials fields', priorityWrites.some(write => write.name === 'qoder-alice.json' && write.priority === 27), { priorityWrites });
       await closeAccount();
     } catch (error) { failures.push({ name: 'late priority save does not clobber a newer draft', detail: String(error) }); }
 
@@ -694,7 +724,7 @@ async ownerPage => {
     } catch (error) { failures.push({ name: 'first-screen editing and keyboard details', detail: String(error) }); }
 
     if (failures.length) throw new Error('state retention regression failed: ' + JSON.stringify(failures));
-    return '30 browser cases passed: existing state and request isolation, first-screen editing, keyboard details and refresh preservation';
+    return 'browser cases passed: existing state and request isolation, v8 PATCH/DELETE, OAuth startup/polling, first-screen editing and refresh preservation';
   } finally {
     await context.close();
   }

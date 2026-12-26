@@ -7,6 +7,7 @@
   var PANEL_PREFIX = 'enc::v1::';
   var PANEL_SALT = 'cli-proxy-api-webui::secure-storage';
   var API_BASE = '/v0/management';
+  var BUILTIN_API_BASE = '/v8/management';
   var keyVersion = 0;
 
   class KeyMissing extends Error {
@@ -71,17 +72,17 @@
     keyVersion += 1;
   }
 
-  async function api(path, options) {
-    var request = options || {};
+  async function request(base, path, options) {
+    var requestOptions = options || {};
     var key = managementKey();
     if (!key) throw new KeyMissing();
     var version = keyVersion;
-    var headers = new Headers(request.headers || {});
+    var headers = new Headers(requestOptions.headers || {});
     headers.set('Authorization', 'Bearer ' + key);
     headers.set('X-Management-Key', key);
     var response;
     try {
-      response = await fetch(API_BASE + path, Object.assign({}, request, { headers: headers }));
+      response = await fetch(base + path, Object.assign({}, requestOptions, { headers: headers }));
     } catch (error) {
       throw new Error('网络请求失败，请检查 CPA 连接');
     }
@@ -94,6 +95,14 @@
     if (version !== keyVersion) throw new StaleIdentity();
     if (!response.ok) throw new Error((body && body.error) || ('请求失败，HTTP ' + response.status));
     return body || {};
+  }
+
+  function api(path, options) {
+    return request(API_BASE, path, options);
+  }
+
+  function builtInApi(path, options) {
+    return request(BUILTIN_API_BASE, path, options);
   }
 
   function saveKey(value) {
@@ -114,6 +123,7 @@
 
   window.QoderAPI = {
     api: api,
+    builtInApi: builtInApi,
     managementKey: managementKey,
     storedKey: storedKey,
     borrowedKey: borrowedKey,
