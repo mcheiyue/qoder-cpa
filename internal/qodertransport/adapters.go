@@ -52,8 +52,28 @@ type cosyAdapter struct {
 	resolve   ModelResolver
 }
 
+// 在模型解析后比较实际输出预算；上游给出的范围不能提高预算或触发相同请求。
+func (req StreamRequest) parse(resolve ModelResolver) (chatPayload, error) {
+	p, err := parseChatPayload(req.Body, resolve)
+	refusal := req.OutputRetry
+	if err != nil || refusal == nil {
+		return p, err
+	}
+	current := p.MaxOutputTokens
+	if p.MaxCompletionTokens != nil {
+		current = *p.MaxCompletionTokens
+	} else if p.MaxTokens != nil {
+		current = *p.MaxTokens
+	}
+	if refusal.OutputLimit <= 0 || current <= refusal.OutputLimit || (p.MaxOutputTokens > 0 && p.MaxOutputTokens <= refusal.OutputLimit) {
+		return chatPayload{}, refusal
+	}
+	p.MaxOutputTokens = refusal.OutputLimit
+	return p, nil
+}
+
 func (a *cosyAdapter) StreamChat(ctx context.Context, req StreamRequest) (StreamHandle, error) {
-	payload, err := parseChatPayload(req.Body, a.resolve)
+	payload, err := req.parse(a.resolve)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +105,7 @@ type bearerAdapter struct {
 }
 
 func (a *bearerAdapter) StreamChat(ctx context.Context, req StreamRequest) (StreamHandle, error) {
-	payload, err := parseChatPayload(req.Body, a.resolve)
+	payload, err := req.parse(a.resolve)
 	if err != nil {
 		return nil, err
 	}

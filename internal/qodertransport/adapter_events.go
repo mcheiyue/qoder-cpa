@@ -42,11 +42,12 @@ func cosyEventChunk(id, model string, event cosy.SSEEvent, state *handleState) (
 			return nil, false, errUnknownStream
 		}
 		return nil, false, &StreamBusinessError{
-			Code:      event.StreamError.Code,
-			Category:  event.StreamError.Message,
-			ResetAt:   event.StreamError.ResetAt,
-			OuterCode: event.StreamError.OuterCode,
-			Queue:     event.StreamError.Queue,
+			Code:        event.StreamError.Code,
+			Category:    event.StreamError.Message,
+			ResetAt:     event.StreamError.ResetAt,
+			OuterCode:   event.StreamError.OuterCode,
+			Queue:       event.StreamError.Queue,
+			OutputLimit: event.StreamError.OutputLimit,
 		}
 	default:
 		return nil, false, nil
@@ -91,11 +92,12 @@ func bearerEventChunk(id, model string, event bearer.SSEEvent, state *handleStat
 			return nil, false, errUnknownStream
 		}
 		return nil, false, &StreamBusinessError{
-			Code:      event.StreamError.Code,
-			Category:  event.StreamError.Message,
-			ResetAt:   event.StreamError.ResetAt,
-			OuterCode: event.StreamError.OuterCode,
-			Queue:     event.StreamError.Queue,
+			Code:        event.StreamError.Code,
+			Category:    event.StreamError.Message,
+			ResetAt:     event.StreamError.ResetAt,
+			OuterCode:   event.StreamError.OuterCode,
+			Queue:       event.StreamError.Queue,
+			OutputLimit: event.StreamError.OutputLimit,
 		}
 	default:
 		return nil, false, nil

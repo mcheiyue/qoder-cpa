@@ -33,14 +33,25 @@ func classifyExecutorError(err error) *executorFailure {
 	}
 	var streamBiz *qodertransport.StreamBusinessError
 	if errors.As(err, &streamBiz) {
-		retryAfter := 0
+		retryAfter := streamBiz.RetryAfterSeconds
 		if streamBiz.Queue != nil {
 			retryAfter = streamBiz.Queue.RetryAfterSeconds
 		}
+		status := http.StatusBadGateway
+		message := streamBiz.Error()
+		switch streamBiz.Category {
+		case qoderstream.CatContentFilter, "invalid_request":
+			status = http.StatusBadRequest
+		case qoderstream.CatRateLimited, qoderstream.CatDailyLimit:
+			status = http.StatusTooManyRequests
+		case qoderstream.CatPaymentConfirmationRequired:
+			status = http.StatusPaymentRequired
+			message = "payment confirmation required; confirm payment with the provider before retrying"
+		}
 		return &executorFailure{
 			code:       streamBiz.Category,
-			message:    streamBiz.Error(),
-			status:     502, // opaque upstream; do not expose or mutate quota
+			message:    message,
+			status:     status,
 			retryAfter: retryAfter,
 			cause:      err,
 		}

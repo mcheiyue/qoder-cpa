@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,10 +19,11 @@ import (
 
 // Model describes a model in the Qoder catalog.
 type Model struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	IsReasoning    bool   `json:"is_reasoning"`
-	MaxInputTokens int    `json:"max_input_tokens"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	IsReasoning     bool   `json:"is_reasoning"`
+	MaxInputTokens  int    `json:"max_input_tokens"`
+	MaxOutputTokens int    `json:"max_output_tokens"`
 	// PriceFactor 是上游倍率，0 是免费档的有效取值而非「缺省」，不能用零值表示未标注。
 	PriceFactor float64 `json:"price_factor"`
 	IsFree      bool    `json:"is_free"`
@@ -30,15 +33,17 @@ type Model struct {
 
 func (m *Model) UnmarshalJSON(raw []byte) error {
 	var wire struct {
-		ID               string  `json:"id"`
-		Key              string  `json:"key"`
-		Name             string  `json:"name"`
-		DisplayName      string  `json:"display_name"`
-		DisplayNameCamel string  `json:"displayName"`
-		IsReasoning      bool    `json:"is_reasoning"`
-		MaxInputTokens   int     `json:"max_input_tokens"`
-		PriceFactor      float64 `json:"price_factor"`
-		IsFree           bool    `json:"is_free"`
+		ID               string          `json:"id"`
+		Key              string          `json:"key"`
+		Name             string          `json:"name"`
+		DisplayName      string          `json:"display_name"`
+		DisplayNameCamel string          `json:"displayName"`
+		IsReasoning      bool            `json:"is_reasoning"`
+		MaxInputTokens   int             `json:"max_input_tokens"`
+		MaxOutputTokens  json.RawMessage `json:"max_output_tokens"`
+		MaxOutputCamel   json.RawMessage `json:"maxOutputTokens"`
+		PriceFactor      float64         `json:"price_factor"`
+		IsFree           bool            `json:"is_free"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return err
@@ -47,6 +52,10 @@ func (m *Model) UnmarshalJSON(raw []byte) error {
 	m.Name = modelDisplayName(m.ID, wire.DisplayName, wire.DisplayNameCamel, wire.Name)
 	m.IsReasoning = wire.IsReasoning
 	m.MaxInputTokens = wire.MaxInputTokens
+	m.MaxOutputTokens = positiveJSONInt(wire.MaxOutputTokens)
+	if m.MaxOutputTokens == 0 {
+		m.MaxOutputTokens = positiveJSONInt(wire.MaxOutputCamel)
+	}
 	m.PriceFactor = wire.PriceFactor
 	m.IsFree = wire.IsFree
 	// 促销角标只存在于签名目录（本路径的 /v1/models 响应没有 promotion 结构）。
@@ -161,14 +170,19 @@ func collectModels(value any) []Model {
 			return
 		}
 		seen[id] = struct{}{}
+		maxOutputTokens := positiveInt(floatValue(typed["max_output_tokens"]))
+		if maxOutputTokens == 0 {
+			maxOutputTokens = positiveInt(floatValue(typed["maxOutputTokens"]))
+		}
 		models = append(models, Model{
-			ID:             id,
-			Name:           modelDisplayName(id, stringValue(typed["display_name"]), stringValue(typed["displayName"]), stringValue(typed["name"])),
-			IsReasoning:    boolValue(typed["is_reasoning"]),
-			MaxInputTokens: intValue(typed["max_input_tokens"]),
-			PriceFactor:    floatValue(typed["price_factor"]),
-			IsFree:         boolValue(typed["is_free"]),
-			PromotionBadge: promotionBadge(typed["promotion"]),
+			ID:              id,
+			Name:            modelDisplayName(id, stringValue(typed["display_name"]), stringValue(typed["displayName"]), stringValue(typed["name"])),
+			IsReasoning:     boolValue(typed["is_reasoning"]),
+			MaxInputTokens:  intValue(typed["max_input_tokens"]),
+			MaxOutputTokens: maxOutputTokens,
+			PriceFactor:     floatValue(typed["price_factor"]),
+			IsFree:          boolValue(typed["is_free"]),
+			PromotionBadge:  promotionBadge(typed["promotion"]),
 		})
 	}
 	var collectGroup func(any)
@@ -242,6 +256,28 @@ func firstString(values ...any) string {
 func boolValue(value any) bool {
 	b, _ := value.(bool)
 	return b
+}
+
+func positiveJSONInt(raw json.RawMessage) int {
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0
+	}
+	value, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil {
+		return 0
+	}
+	return positiveInt(value)
+}
+
+func positiveInt(value float64) int {
+	if value <= 0 || math.Trunc(value) != value {
+		return 0
+	}
+	candidate := int(value)
+	if float64(candidate) != value {
+		return 0
+	}
+	return candidate
 }
 
 func intValue(value any) int {

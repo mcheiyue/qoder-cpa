@@ -16,11 +16,19 @@ provides:
 ## Management
 
 After loading the plugin in CPA, open the registered Qoder resource from the
-CPA management page. The page uses CPA's native Qoder OAuth endpoint for login
-and the plugin routes below for redacted account state and profile changes:
+CPA management page. The WebUI uses CPA's built-in `/v8/management` API for
+credential operations and `/v8/management/oauth/*` for Qoder login. The plugin's
+own business routes remain under `/v0/management`:
 
-- `GET /v0/management/qoder/accounts`
-- `POST /v0/management/qoder/accounts/profile`
+| Method and path | Purpose | JSON body |
+| --- | --- | --- |
+| `GET /v0/management/qoder/accounts` | List redacted accounts and cached quota | — |
+| `GET /v0/management/qoder/models` | List available models by account | — |
+| `POST /v0/management/qoder/accounts/profile` | Change the account's transport profile | `auth_index`, `transport_profile` |
+| `POST /v0/management/qoder/accounts/quota/refresh` | Refresh quota for one account | `auth_index` |
+| `POST /v0/management/qoder/accounts/campaigns/refresh` | Refresh campaigns for one account | `auth_index` |
+| `POST /v0/management/qoder/accounts/campaigns/claim` | Claim one campaign for one account | `auth_index`, `campaign_id` |
+| `POST /v0/management/qoder/accounts/activity/fetch` | Fetch activity and credit statistics | `auth_index` |
 
 The plugin never exposes access or refresh tokens in the account response. A
 profile update reads the selected Qoder credential through CPA's host callback,

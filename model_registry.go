@@ -9,8 +9,9 @@ import (
 
 // ModelMeta carries per-model catalog metadata for COSY request semantics.
 type ModelMeta struct {
-	IsReasoning    bool
-	MaxInputTokens int
+	IsReasoning     bool
+	MaxInputTokens  int
+	MaxOutputTokens int
 }
 
 type modelRecord struct {

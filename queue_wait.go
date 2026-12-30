@@ -61,15 +61,37 @@ type queueAwaitHandle struct {
 
 func queueAwait(ctx context.Context, tr qodertransport.ChatTransport, req qodertransport.StreamRequest, policy queueWaitPolicy) (qodertransport.StreamHandle, error) {
 	hctx, cancel := context.WithCancel(ctx)
-	inner, err := tr.StreamChat(hctx, req)
+	h := &queueAwaitHandle{ctx: hctx, cancel: cancel, tr: tr, req: req, policy: policy}
+	inner, err := h.open()
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	return &queueAwaitHandle{
-		inner: inner, ctx: hctx, cancel: cancel,
-		tr: tr, req: req, policy: policy, attempts: 1,
-	}, nil
+	h.inner = inner
+	return h, nil
+}
+
+func (h *queueAwaitHandle) open() (qodertransport.StreamHandle, error) {
+	h.attempts++
+	inner, err := h.tr.StreamChat(h.ctx, h.req)
+	if err != nil {
+		return h.retryOutput(err)
+	}
+	return inner, nil
+}
+
+// HTTP 拒绝和首个 SSE 错误共享一次降档机会，并计入原有总尝试次数。
+func (h *queueAwaitHandle) retryOutput(err error) (qodertransport.StreamHandle, error) {
+	var refusal *qodertransport.StreamBusinessError
+	if h.started || h.req.OutputRetry != nil || h.attempts >= h.policy.maxAttempts || !errors.As(err, &refusal) || refusal.OutputLimit <= 0 || refusal.Category != "invalid_request" {
+		return nil, err
+	}
+	if e := h.ctx.Err(); e != nil {
+		return nil, e
+	}
+	h.req.OutputRetry = refusal
+	h.attempts++
+	return h.tr.StreamChat(h.ctx, h.req)
 }
 
 func (h *queueAwaitHandle) ReadChunk() ([]byte, error) {
@@ -83,7 +105,19 @@ func (h *queueAwaitHandle) ReadChunk() ([]byte, error) {
 			return nil, err
 		}
 		var sbe *qodertransport.StreamBusinessError
-		if !errors.As(err, &sbe) || sbe.Category != qoderstream.CatQueueUnavailable || sbe.Queue == nil {
+		if !errors.As(err, &sbe) {
+			return nil, err
+		}
+		if sbe.OutputLimit > 0 {
+			h.inner.Cancel()
+			next, e := h.retryOutput(err)
+			if e != nil {
+				return nil, e
+			}
+			h.inner = next
+			continue
+		}
+		if sbe.Category != qoderstream.CatQueueUnavailable || sbe.Queue == nil {
 			return nil, err
 		}
 		if h.attempts >= h.policy.maxAttempts {
@@ -105,12 +139,11 @@ func (h *queueAwaitHandle) ReadChunk() ([]byte, error) {
 			return nil, serr // client cancel/deadline aborts the wait immediately
 		}
 		h.waited += delay
-		next, rerr := h.tr.StreamChat(h.ctx, h.req)
+		next, rerr := h.open()
 		if rerr != nil {
 			return nil, rerr
 		}
 		h.inner = next
-		h.attempts++
 	}
 }
 

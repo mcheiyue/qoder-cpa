@@ -62,8 +62,9 @@ type wireUsageDetail struct {
 }
 
 type wireError struct {
-	Code    json.Number `json:"code"`
-	Message string      `json:"message"`
+	Error   json.RawMessage `json:"error"`
+	Code    json.Number     `json:"code"`
+	Message string          `json:"message"`
 }
 
 // unwrapBody recursively strips {"body":"..."} envelopes up to depth 3.
@@ -126,9 +127,14 @@ func classifyEvent(payload string) SSEEvent {
 	if statusCode != 0 && statusCode != 200 {
 		resetAt := extractAgentLimitResetTime(payload)
 		cat, q := qoderstream.ClassifyBusiness(statusCode, "", payload)
+		outputLimit := 0
+		if business := qoderstream.HTTPBusinessError(statusCode, []byte(payload)); business != nil {
+			cat = business.Category
+			outputLimit = business.OutputLimit
+		}
 		return SSEEvent{
 			Type:        SSEError,
-			StreamError: &StreamError{Code: statusCode, Message: cat, ResetAt: resetAt, OuterCode: statusCode, Queue: q},
+			StreamError: &StreamError{Code: statusCode, Message: cat, ResetAt: resetAt, OuterCode: statusCode, Queue: q, OutputLimit: outputLimit},
 		}
 	}
 
@@ -144,21 +150,39 @@ func classifyEvent(payload string) SSEEvent {
 
 func classifyError(raw string, outer int) (SSEEvent, bool) {
 	var we wireError
-	if err := json.Unmarshal([]byte(raw), &we); err != nil || we.Code == "" {
+	if err := json.Unmarshal([]byte(raw), &we); err != nil {
 		return SSEEvent{}, false
+	}
+	businessStatus := outer
+	if businessStatus == 0 || businessStatus == 200 {
+		businessStatus = 400
+	}
+	if we.Code == "" {
+		if we.Message == "" && len(we.Error) == 0 {
+			return SSEEvent{}, false
+		}
+		business := qoderstream.HTTPBusinessError(businessStatus, []byte(raw))
+		if business == nil {
+			return SSEEvent{}, false
+		}
+		return SSEEvent{Type: SSEError, StreamError: &StreamError{
+			Code: business.Code, Message: business.Category, OuterCode: outer, OutputLimit: business.OutputLimit,
+		}}, true
 	}
 	code, err := we.Code.Int64()
 	if err != nil {
 		return SSEEvent{}, false
 	}
 	cat, q := qoderstream.ClassifyBusiness(int(code), we.Message, raw)
+	outputLimit := 0
+	if business := qoderstream.HTTPBusinessError(businessStatus, []byte(raw)); business != nil {
+		cat = business.Category
+		outputLimit = business.OutputLimit
+	}
 	return SSEEvent{
 		Type: SSEError,
 		StreamError: &StreamError{
-			Code:      int(code),
-			Message:   cat,
-			OuterCode: outer,
-			Queue:     q,
+			Code: int(code), Message: cat, OuterCode: outer, Queue: q, OutputLimit: outputLimit,
 		},
 	}, true
 }

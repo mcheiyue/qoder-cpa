@@ -14,9 +14,10 @@ var errInvalidChatPayload = errors.New("qodertransport: invalid chat payload")
 
 // ResolvedModel carries the internal model ID and catalog metadata for a resolved public model.
 type ResolvedModel struct {
-	InternalID     string
-	IsReasoning    bool
-	MaxInputTokens int
+	InternalID      string
+	IsReasoning     bool
+	MaxInputTokens  int
+	MaxOutputTokens int
 }
 
 // ModelResolver translates a client-facing Qoder model ID to its upstream key and metadata.
@@ -36,6 +37,7 @@ type chatPayload struct {
 	ResponseFormat      json.RawMessage   `json:"response_format"`
 	IsReasoning         bool              `json:"-"`
 	MaxInputTokens      int               `json:"-"`
+	MaxOutputTokens     int               `json:"-"`
 }
 
 type chatMessageWire struct {
@@ -68,6 +70,7 @@ func parseChatPayload(raw []byte, resolve ModelResolver) (chatPayload, error) {
 		}
 		payload.IsReasoning = resolved.IsReasoning
 		payload.MaxInputTokens = resolved.MaxInputTokens
+		payload.MaxOutputTokens = resolved.MaxOutputTokens
 	}
 	if payload.Model == "" || len(payload.Messages) == 0 {
 		return chatPayload{}, errInvalidChatPayload
@@ -125,11 +128,16 @@ func toBearerRequest(payload chatPayload, req StreamRequest) (bearer.StreamReque
 		}
 		tools = append(tools, tool)
 	}
+	maxTokens := cappedOutputTokens(payload.MaxTokens, payload.MaxOutputTokens)
+	maxCompletionTokens := cappedOutputTokens(payload.MaxCompletionTokens, payload.MaxOutputTokens)
+	if maxTokens == nil && maxCompletionTokens == nil && payload.MaxOutputTokens > 0 {
+		maxTokens = &payload.MaxOutputTokens
+	}
 	return bearer.StreamRequest{
 		Model: payload.Model, Messages: messages, Tools: tools, ToolChoice: payload.ToolChoice,
-		Temperature: payload.Temperature, MaxTokens: payload.MaxTokens,
+		Temperature: payload.Temperature, MaxTokens: maxTokens,
 		ReasoningEffort:     payload.ReasoningEffort,
-		MaxCompletionTokens: payload.MaxCompletionTokens,
+		MaxCompletionTokens: maxCompletionTokens,
 		ParallelToolCalls:   payload.ParallelToolCalls,
 		RequestID:           req.ID, SessionID: req.SessionID,
 	}, nil
@@ -161,7 +169,7 @@ func toCosyRequest(payload chatPayload, req StreamRequest) (cosy.BuildRequestInp
 	effort := strings.ToLower(strings.TrimSpace(derefString(payload.ReasoningEffort)))
 	enableThinking := payload.IsReasoning && effort != "none"
 	contextLength := payload.MaxInputTokens
-	if payload.MaxCompletionTokens != nil || payload.MaxTokens != nil ||
+	if payload.MaxCompletionTokens != nil || payload.MaxTokens != nil || payload.MaxOutputTokens > 0 ||
 		effort != "" ||
 		len(payload.ToolChoice) > 0 ||
 		payload.ParallelToolCalls != nil ||
@@ -173,10 +181,12 @@ func toCosyRequest(payload chatPayload, req StreamRequest) (cosy.BuildRequestInp
 			ParallelToolCalls: payload.ParallelToolCalls,
 			ResponseFormat:    payload.ResponseFormat,
 		}
-		if payload.MaxCompletionTokens != nil {
-			p.MaxTokens = payload.MaxCompletionTokens
-		} else {
-			p.MaxTokens = payload.MaxTokens
+		if maxCompletionTokens := cappedOutputTokens(payload.MaxCompletionTokens, payload.MaxOutputTokens); maxCompletionTokens != nil {
+			p.MaxTokens = maxCompletionTokens
+		} else if maxTokens := cappedOutputTokens(payload.MaxTokens, payload.MaxOutputTokens); maxTokens != nil {
+			p.MaxTokens = maxTokens
+		} else if payload.MaxOutputTokens > 0 {
+			p.MaxTokens = &payload.MaxOutputTokens
 		}
 		// COSY reasoning semantics: "none" disables thinking; other effort strings are forwarded.
 		if payload.IsReasoning || effort == "none" {
@@ -200,6 +210,13 @@ func toCosyRequest(payload chatPayload, req StreamRequest) (cosy.BuildRequestInp
 			IsReasoning: payload.IsReasoning, MaxInputTokens: payload.MaxInputTokens,
 		},
 	}, nil
+}
+
+func cappedOutputTokens(value *int, cap int) *int {
+	if value == nil || cap <= 0 || *value <= cap {
+		return value
+	}
+	return &cap
 }
 
 func derefString(s *string) string {

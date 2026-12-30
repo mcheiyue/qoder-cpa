@@ -67,7 +67,10 @@ func (s authService) models(ctx context.Context, raw []byte) (pluginapi.ModelRes
 			continue
 		}
 		mapping[publicID] = internalID
-		meta[publicID] = ModelMeta{IsReasoning: model.IsReasoning, MaxInputTokens: model.MaxInputTokens}
+		meta[publicID] = ModelMeta{
+			IsReasoning: model.IsReasoning, MaxInputTokens: model.MaxInputTokens,
+			MaxOutputTokens: model.MaxOutputTokens,
+		}
 		info := pluginapi.ModelInfo{
 			ID: publicID, Object: "model", OwnedBy: qoderauth.Provider,
 			Name: internalID, DisplayName: name,
@@ -75,6 +78,9 @@ func (s authService) models(ctx context.Context, raw []byte) (pluginapi.ModelRes
 		}
 		if model.MaxInputTokens > 0 {
 			info.InputTokenLimit = int64(model.MaxInputTokens)
+		}
+		if model.MaxOutputTokens > 0 {
+			info.OutputTokenLimit = int64(model.MaxOutputTokens)
 		}
 		if model.IsReasoning {
 			info.Thinking = &pluginapi.ThinkingSupport{ZeroAllowed: true}

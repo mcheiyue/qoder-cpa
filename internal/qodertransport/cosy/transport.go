@@ -189,6 +189,12 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 		body, readErr := readAndClose(lifecycle.WrapBody(resp.Body))
 		lifecycle.Complete()
 		category := classifyHTTPStatus(resp.StatusCode)
+		if readErr == nil && len(body) < 64*1024 {
+			if business := qoderstream.HTTPBusinessError(resp.StatusCode, body); business != nil {
+				business.RetryAfterSeconds = qoderstream.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+				return nil, business
+			}
+		}
 		if qoderstream.IsQuotaHTTPError(resp.StatusCode, body) {
 			category = CatRateLimited
 		}

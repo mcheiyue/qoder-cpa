@@ -12,10 +12,12 @@ import (
 // category strings the transports may put on StreamError.Message; anything
 // else must fall through to SafeErrorCategory/StatusCategory.
 const (
-	CatQueueUnavailable = "queue_unavailable" // upstream queue rejection (e.g. 10605), NOT quota exhaustion
-	CatDailyLimit       = "daily_limit_exceeded"
-	CatPlanRequired     = "plan_required"
-	CatModelUnavailable = "model_unavailable" // model behind paywall / no entitlement (112 + pricingUrl)
+	CatQueueUnavailable            = "queue_unavailable" // upstream queue rejection (e.g. 10605), NOT quota exhaustion
+	CatDailyLimit                  = "daily_limit_exceeded"
+	CatPlanRequired                = "plan_required"
+	CatModelUnavailable            = "model_unavailable" // model behind paywall / no entitlement (112 + pricingUrl)
+	CatContentFilter               = "content_filter"
+	CatPaymentConfirmationRequired = "payment_confirmation_required"
 )
 
 // QueuePayload carries the structured queue-rejection payload that rides
@@ -50,6 +52,20 @@ func ClassifyBusiness(code int, message, raw string) (string, *QueuePayload) {
 		return CatQueueUnavailable, q
 	case code == 105:
 		return "access_denied", q
+	case code == 406:
+		return CatContentFilter, q
+	case isInvalidRequestCode(code):
+		return "invalid_request", q
+	case code == 112 && hasStructuredField(raw, "pricingUrl", ""):
+		return CatModelUnavailable, q
+	case code == 112 && strings.Contains(strings.ToLower(message), "access denied"):
+		return "access_denied", q
+	case isQuotaCode(code):
+		return CatRateLimited, q
+	case code == 101400 && hasStructuredField(raw, "upstream_code", "insufficient_quota"):
+		return CatRateLimited, q
+	case code == 145 || code == 146:
+		return CatPaymentConfirmationRequired, q
 	case q != nil && (q.RetryAfterSeconds > 0 || q.WaitTime > 0 || q.QueueType != "" || !q.ServiceAvailable || q.IsQueued):
 		// Queue-shaped payload without a recognizable code is still a queue
 		// rejection — never quota exhaustion.
@@ -59,18 +75,65 @@ func ClassifyBusiness(code int, message, raw string) (string, *QueuePayload) {
 	}
 	lower := strings.ToLower(message)
 	switch {
-	case code != 110 && isQuotaMessage(lower):
+	case code != 110 && code != 101400 && isQuotaMessage(lower):
 		return CatDailyLimit, q
 	case strings.Contains(lower, "no usable plan or allowance"):
 		return CatPlanRequired, q
-	}
-	if code == 112 && strings.Contains(strings.ToLower(raw), "pricingurl") {
-		return CatModelUnavailable, q
 	}
 	if strings.TrimSpace(message) == "" {
 		return StatusCategory(code), q
 	}
 	return SafeErrorCategory(message), q
+}
+
+func isInvalidRequestCode(code int) bool {
+	switch code {
+	case 416, 430, 80411, 80412, 100400, 100401, 100403:
+		return true
+	default:
+		return false
+	}
+}
+
+func isQuotaCode(code int) bool {
+	return code >= 112 && code <= 119 || code == 122
+}
+
+// hasStructuredField checks JSON object fields through the same string/object
+// wrappers used by upstream error envelopes. Plain text containing the field
+// name is deliberately ignored so only structured upstream metadata can alter
+// the outward status.
+func hasStructuredField(raw, field, want string) bool {
+	return hasStructuredFieldValue(json.RawMessage(raw), strings.ToLower(field), want, 4)
+}
+
+func hasStructuredFieldValue(raw json.RawMessage, field, want string, depth int) bool {
+	if depth == 0 {
+		return false
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		var encoded string
+		if json.Unmarshal(raw, &encoded) != nil {
+			return false
+		}
+		return hasStructuredFieldValue(json.RawMessage(encoded), field, want, depth-1)
+	}
+	for key, value := range object {
+		if strings.ToLower(key) == field {
+			if want == "" {
+				return true
+			}
+			var actual string
+			if json.Unmarshal(value, &actual) == nil && actual == want {
+				return true
+			}
+		}
+		if hasStructuredFieldValue(value, field, want, depth-1) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsQuotaHTTPError identifies known quota messages on authentication-shaped
