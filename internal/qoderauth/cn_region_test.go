@@ -16,8 +16,8 @@ func TestDefaultConfigCNEndpoints(t *testing.T) {
 	if cfg.PollPath != "/api/v1/deviceToken/poll" {
 		t.Errorf("PollPath=%q, want /api/v1/deviceToken/poll", cfg.PollPath)
 	}
-	if cfg.ClientID != "qoder-cpa" {
-		t.Errorf("ClientID=%q, want qoder-cpa", cfg.ClientID)
+	if cfg.ClientID != "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb" {
+		t.Errorf("ClientID=%q, want Qoder CN CLI client", cfg.ClientID)
 	}
 }
 

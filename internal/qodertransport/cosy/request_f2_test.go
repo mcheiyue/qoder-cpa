@@ -17,8 +17,7 @@ func f2WireInput() BuildRequestInput {
 	}
 }
 
-// F2 default behaviour must stay byte-identical to the current production
-// wire: session_type=qodercli, and no aliyun_user_type key at all.
+// Desktop default wire carries the desktop session and empty identity fields.
 func TestBuildChatBodyDefaultKeepsProductionWire(t *testing.T) {
 	raw, err := BuildChatBody(f2WireInput())
 	if err != nil {
@@ -28,11 +27,11 @@ func TestBuildChatBodyDefaultKeepsProductionWire(t *testing.T) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body["session_type"] != "qodercli" {
-		t.Fatalf("session_type=%v, want qodercli", body["session_type"])
+	if body["session_type"] != "app" {
+		t.Fatalf("session_type=%v, want app", body["session_type"])
 	}
-	if _, ok := body["aliyun_user_type"]; ok {
-		t.Fatalf("aliyun_user_type must be absent by default, got %s", raw)
+	if body["is_reply"] != true || body["is_retry"] != false || body["aliyun_user_type"] != "" {
+		t.Fatalf("desktop body fields = %#v, want true/false/empty", body)
 	}
 }
 
@@ -57,9 +56,8 @@ func TestBuildChatBodySessionAndUserTypeOverride(t *testing.T) {
 	}
 }
 
-// F2 empty-value policy: an empty AliyunUserType serializes to no key, so a
-// request built without a real account class is indistinguishable from today.
-func TestBuildChatBodyEmptyUserTypeStaysAbsent(t *testing.T) {
+// F2 empty-value policy: desktop keeps the field present without fabricating an account class.
+func TestBuildChatBodyEmptyUserTypeStaysPresent(t *testing.T) {
 	in := f2WireInput()
 	in.SessionType = "qodercli"
 	in.AliyunUserType = ""
@@ -67,13 +65,47 @@ func TestBuildChatBodyEmptyUserTypeStaysAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "aliyun_user_type") {
-		t.Fatalf("empty aliyun_user_type must stay absent, got %s", raw)
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := body["aliyun_user_type"]; !ok || value != "" {
+		t.Fatalf("empty aliyun_user_type must stay present as empty string, got %#v", value)
 	}
 }
 
 // F2 signature coverage: aliyun_user_type lives inside the signed encoded
 // body, so flipping it must change the computed signature.
+func TestDesktopBodyFieldsCoveredBySignature(t *testing.T) {
+	raw, err := BuildChatBody(f2WireInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts, err := BuildHTTPRequestAt(EndpointAPI2, raw, RuntimeFields{EncryptUserInfo: "info", Key: "key"}, "req-1", "1.1.107-hotfix.5", time.Unix(1700000000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		IsReply        bool   `json:"is_reply"`
+		IsRetry        bool   `json:"is_retry"`
+		AliyunUserType string `json:"aliyun_user_type"`
+	}
+	if err := json.Unmarshal(DecodeBody(parts.Body), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.IsReply || body.IsRetry || body.AliyunUserType != "" {
+		t.Fatalf("signed body fields = %+v, want true/false/empty", body)
+	}
+	payload, err := BuildCOSYPayload("req-1", "info", "1.1.107-hotfix.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSignature := SignRequest(payload, "key", parts.Date, string(parts.Body), SignPath(parts.URL))
+	if !strings.HasSuffix(parts.Auth, "."+wantSignature) {
+		t.Fatal("Authorization signature does not cover the final encoded desktop body")
+	}
+}
+
 func TestAliyunUserTypeCoveredBySignature(t *testing.T) {
 	base, err := BuildChatBody(f2WireInput())
 	if err != nil {

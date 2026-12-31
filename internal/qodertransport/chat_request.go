@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mcheiyue/qoder-cpa/internal/qoderauth"
+	"github.com/mcheiyue/qoder-cpa/internal/qoderidentity"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/bearer"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/cosy"
 )
@@ -139,11 +140,12 @@ func toBearerRequest(payload chatPayload, req StreamRequest) (bearer.StreamReque
 		ReasoningEffort:     payload.ReasoningEffort,
 		MaxCompletionTokens: maxCompletionTokens,
 		ParallelToolCalls:   payload.ParallelToolCalls,
-		RequestID:           req.ID, SessionID: req.SessionID,
+		RequestID:           req.ID, SessionID: req.SessionID, HeaderOverrides: req.HeaderOverrides,
 	}, nil
 }
 
 func toCosyRequest(payload chatPayload, req StreamRequest) (cosy.BuildRequestInput, error) {
+	identity := qoderidentity.Desktop()
 	messages := make([]cosy.ChatMessageIn, 0, len(payload.Messages))
 	var system strings.Builder
 	for _, item := range payload.Messages {
@@ -204,7 +206,7 @@ func toCosyRequest(payload chatPayload, req StreamRequest) (cosy.BuildRequestInp
 	return cosy.BuildRequestInput{
 		RequestID: req.ID, SessionID: req.SessionID, ModelKey: payload.Model,
 		ModelSource: "system", SystemPrompt: system.String(), Messages: messages,
-		Tools: payload.Tools, Parameters: params, CosyVersion: defaultCosyVersion,
+		Tools: payload.Tools, Parameters: params, CosyVersion: identity.CosyVersion,
 		ModelConfig: cosy.ModelConfigIn{
 			Key: payload.Model, Format: "openai", Source: "system",
 			IsReasoning: payload.IsReasoning, MaxInputTokens: payload.MaxInputTokens,

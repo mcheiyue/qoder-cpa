@@ -18,17 +18,17 @@ func TestStreamHeaderOverrides(t *testing.T) {
 		check     func(t *testing.T, h http.Header)
 	}{
 		{
-			name:      "nil keeps production wire",
+			name:      "nil keeps desktop wire",
 			overrides: nil,
 			check: func(t *testing.T, h http.Header) {
-				if h.Get("Cosy-ClientType") != "5" {
-					t.Errorf("Cosy-ClientType = %q, want 5", h.Get("Cosy-ClientType"))
+				if h.Get("Cosy-ClientType") != "10" {
+					t.Errorf("Cosy-ClientType = %q, want 10", h.Get("Cosy-ClientType"))
 				}
-				if h.Get("Cosy-Scene") != "assistant" {
-					t.Errorf("Cosy-Scene = %q, want assistant", h.Get("Cosy-Scene"))
+				if h.Get("Cosy-Scene") != "app" {
+					t.Errorf("Cosy-Scene = %q, want app", h.Get("Cosy-Scene"))
 				}
-				if h.Get("Cosy-MachineOS") != "" {
-					t.Errorf("Cosy-MachineOS = %q, want absent", h.Get("Cosy-MachineOS"))
+				if h.Get("Cosy-MachineOS") != "x86_64_win32" {
+					t.Errorf("Cosy-MachineOS = %q, want x86_64_win32", h.Get("Cosy-MachineOS"))
 				}
 			},
 		},

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/mcheiyue/qoder-cpa/internal/qoderidentity"
 )
 
 var (
@@ -48,11 +50,9 @@ type BuildRequestInput struct {
 	ModelConfig  ModelConfigIn
 	CosyVersion  string
 	BeginAt      time.Time
-	// SessionType overrides the wire session_type; empty keeps the current
-	// production value ("qodercli") until queue-identity qualification passes.
+	// SessionType overrides the wire session_type; empty uses the desktop identity.
 	SessionType string
-	// AliyunUserType is injected into the body only when non-empty, so the
-	// default wire stays byte-identical to current production.
+	// AliyunUserType is always present in the desktop body; empty means unknown.
 	AliyunUserType string
 	// BusinessProduct overrides business.product (and the Cosy-Business-Product
 	// header via StreamRequest); empty keeps the production value "cli".
@@ -139,13 +139,22 @@ func BuildChatBody(in BuildRequestInput) ([]byte, error) {
 		source = "system"
 	}
 	beginAt := in.BeginAt.UnixMilli()
+	identity := qoderidentity.Desktop()
 	sessionType := in.SessionType
 	if sessionType == "" {
-		sessionType = "qodercli"
+		sessionType = identity.SessionType
 	}
 	product := in.BusinessProduct
 	if product == "" {
-		product = "cli"
+		product = identity.BusinessProduct
+	}
+	cosyVersion := in.CosyVersion
+	if cosyVersion == "" {
+		cosyVersion = identity.CosyVersion
+	}
+	aliyunUserType := in.AliyunUserType
+	if aliyunUserType == "" {
+		aliyunUserType = identity.AliyunUserType
 	}
 	var paramsRaw json.RawMessage = json.RawMessage("{}")
 	if in.Parameters != nil {
@@ -163,14 +172,14 @@ func BuildChatBody(in BuildRequestInput) ([]byte, error) {
 		Stream:         true,
 		ChatTask:       "FREE_INPUT",
 		ChatContext:    json.RawMessage("{}"),
-		IsReply:        true,
-		IsRetry:        false,
+		IsReply:        identity.IsReply,
+		IsRetry:        identity.IsRetry,
 		Source:         1,
 		Version:        "3",
 		AgentID:        "agent_common",
 		TaskID:         "common",
 		SessionType:    sessionType,
-		AliyunUserType: in.AliyunUserType,
+		AliyunUserType: aliyunUserType,
 		System:         in.SystemPrompt,
 		Messages:       msgs,
 		Tools:          in.Tools,
@@ -187,7 +196,7 @@ func BuildChatBody(in BuildRequestInput) ([]byte, error) {
 		Business: businessInfo{
 			ModelKey: in.ModelKey,
 			Product:  product,
-			Version:  in.CosyVersion,
+			Version:  cosyVersion,
 			Type:     "agent",
 			ID:       in.RequestID,
 			Name:     truncateRunes(in.SystemPrompt, 10),

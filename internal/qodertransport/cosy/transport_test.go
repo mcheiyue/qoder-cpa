@@ -111,7 +111,7 @@ func TestTransport_Stream_FakeServer(t *testing.T) {
 	dataPolicy, userID, orgID, orgTags, modelKey, modelSource := a.dataPolicy, a.userID, a.orgID, a.orgTags, a.modelKey, a.modelSource
 	a.mu.Unlock()
 	for name, values := range map[string][2]string{
-		"Cosy-Data-Policy": {dataPolicy, "agree"}, "Cosy-User": {userID, "user-1"},
+		"Cosy-Data-Policy": {dataPolicy, "disagree"}, "Cosy-User": {userID, "user-1"},
 		"Cosy-Organization-Id": {orgID, "org-1"}, "Cosy-Organization-Tags": {orgTags, "a,b"},
 		"X-Model-Key": {modelKey, "qfmodel"}, "X-Model-Source": {modelSource, "system"},
 	} {

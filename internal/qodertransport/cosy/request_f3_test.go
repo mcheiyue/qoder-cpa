@@ -22,8 +22,7 @@ func f3WireInput() BuildRequestInput {
 	}
 }
 
-// F3 default guard: business.product must stay "cli" byte-identical to
-// current production when no override is requested.
+// F3 default guard: business.product is the desktop value when no override is requested.
 func TestBuildChatBodyDefaultProductIsCLI(t *testing.T) {
 	raw, err := BuildChatBody(f3WireInput())
 	if err != nil {
@@ -37,8 +36,8 @@ func TestBuildChatBodyDefaultProductIsCLI(t *testing.T) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Business.Product != "cli" {
-		t.Fatalf("business.product=%q, want cli", body.Business.Product)
+	if body.Business.Product != "app" {
+		t.Fatalf("business.product=%q, want app", body.Business.Product)
 	}
 }
 
@@ -73,7 +72,7 @@ type f3HeaderProbe struct {
 	product string
 }
 
-// F3 transport header default: Cosy-Business-Product stays cli.
+// F3 transport header default: Cosy-Business-Product is app.
 func TestStreamHeaderDefaultProductIsCLI(t *testing.T) {
 	probe := &f3HeaderProbe{}
 	ts := f3FakeServer(t, probe)
@@ -83,8 +82,8 @@ func TestStreamHeaderDefaultProductIsCLI(t *testing.T) {
 		t.Fatalf("Stream: %v", err)
 	}
 	defer resp.Cancel()
-	if probe.product != "cli" {
-		t.Fatalf("header Cosy-Business-Product=%q, want cli", probe.product)
+	if probe.product != "app" {
+		t.Fatalf("header Cosy-Business-Product=%q, want app", probe.product)
 	}
 }
 
@@ -131,7 +130,7 @@ func TestBusinessProductBodyAndHeaderAgree(t *testing.T) {
 		resp.Cancel()
 		want := product
 		if want == "" {
-			want = "cli"
+			want = "app"
 		}
 		if body.Business.Product != want || probe.product != want {
 			t.Fatalf("product=%q: body=%q header=%q, both want %q",

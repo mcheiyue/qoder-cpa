@@ -180,7 +180,11 @@ func (s authService) poll(ctx context.Context, raw []byte) (pluginapi.AuthLoginP
 	if err != nil {
 		return pluginapi.AuthLoginPollResponse{}, err
 	}
-	profile, err := control.FetchProfile(ctx, *status.Credential)
+	profileCredential := *status.Credential
+	if status.Credential.DeviceToken != "" {
+		profileCredential.AccessToken = status.Credential.DeviceToken
+	}
+	profile, err := control.FetchProfile(ctx, profileCredential)
 	if err != nil && status.Credential.UserID == "" {
 		return pluginapi.AuthLoginPollResponse{}, err
 	}
@@ -198,6 +202,7 @@ func (s authService) poll(ctx context.Context, raw []byte) (pluginapi.AuthLoginP
 	runtime, err := cosy.DeriveRuntimeFields(rand.Reader, cosy.RuntimeFieldInput{
 		UID: status.Credential.UserID, OrganizationID: status.Credential.OrganizationID,
 		OrganizationTags: status.Credential.OrganizationTags, DataPolicyAgreed: true,
+		SecurityOAuthToken: status.Credential.AccessToken,
 	})
 	if err != nil {
 		return pluginapi.AuthLoginPollResponse{}, err
@@ -205,6 +210,52 @@ func (s authService) poll(ctx context.Context, raw []byte) (pluginapi.AuthLoginP
 	status.Credential.RuntimeInfo = runtime.EncryptUserInfo
 	status.Credential.RuntimeKey = runtime.Key
 	data, err := authData(*status.Credential, "")
+	if err != nil {
+		return pluginapi.AuthLoginPollResponse{}, err
+	}
+	return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusSuccess, Auth: data}, nil
+}
+
+type rpcAuthPATRequest struct {
+	Provider       string `json:"provider,omitempty"`
+	PAT            string `json:"pat"`
+	Region         string `json:"region,omitempty"`
+	HostCallbackID string `json:"host_callback_id,omitempty"`
+}
+
+func (s authService) pat(ctx context.Context, raw []byte) (pluginapi.AuthLoginPollResponse, error) {
+	var req rpcAuthPATRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return pluginapi.AuthLoginPollResponse{}, err
+	}
+	if req.Provider != "" && !strings.EqualFold(req.Provider, qoderauth.Provider) {
+		return pluginapi.AuthLoginPollResponse{}, fmt.Errorf("unsupported auth provider %q", req.Provider)
+	}
+	client, err := newHostHTTPClient(req.HostCallbackID)
+	if err != nil {
+		return pluginapi.AuthLoginPollResponse{}, err
+	}
+	cfg := s.oauthConfig
+	profile := qoderauth.TransportProfileCosyAPI2
+	if strings.EqualFold(req.Region, "cn") {
+		cfg = s.oauthConfigCN
+		profile = qoderauth.TransportProfileCosyCN
+	}
+	exchanged, err := qoderauth.ExchangePAT(ctx, qoderauth.PATExchangeRequest{Config: cfg, Client: client, PAT: req.PAT})
+	if err != nil {
+		return pluginapi.AuthLoginPollResponse{}, err
+	}
+	exchanged.Credential.Profile = profile
+	runtime, err := cosy.DeriveRuntimeFields(rand.Reader, cosy.RuntimeFieldInput{
+		UID: exchanged.Credential.UserID, DataPolicyAgreed: true,
+		SecurityOAuthToken: exchanged.Credential.AccessToken,
+	})
+	if err != nil {
+		return pluginapi.AuthLoginPollResponse{}, err
+	}
+	exchanged.Credential.RuntimeInfo = runtime.EncryptUserInfo
+	exchanged.Credential.RuntimeKey = runtime.Key
+	data, err := authData(exchanged.Credential, "")
 	if err != nil {
 		return pluginapi.AuthLoginPollResponse{}, err
 	}
@@ -228,12 +279,39 @@ func (s authService) refresh(ctx context.Context, raw []byte) (pluginapi.AuthRef
 	if cred.Profile == qoderauth.TransportProfileCosyCN {
 		refreshCfg = s.oauthConfigCN
 	}
+	tokenKind := "legacy"
+	refreshPath := refreshCfg.DeviceRefreshPath
+	if cred.JobToken != "" && !cred.DesktopDeviceChat {
+		tokenKind = "job"
+		refreshPath = refreshCfg.JobTokenRefreshPath
+	} else if cred.DeviceToken != "" {
+		tokenKind = "device"
+	}
+	if refreshPath == "" {
+		if tokenKind == "job" {
+			refreshPath = "/api/v1/jobToken/refresh"
+		} else {
+			refreshPath = "/api/v1/deviceToken/refresh"
+		}
+	}
 	refreshed, err := qoderauth.Refresh(ctx, qoderauth.RefreshRequest{
-		Config: qoderauth.RefreshConfig{TokenURL: strings.TrimRight(refreshCfg.APIBaseURL, "/") + "/api/v1/deviceToken/refresh", ClientID: refreshCfg.ClientID},
+		Config: qoderauth.RefreshConfig{TokenURL: strings.TrimRight(refreshCfg.APIBaseURL, "/") + refreshPath, ClientID: refreshCfg.ClientID, TokenKind: tokenKind},
 		Client: client, Cred: cred,
 	})
 	if err != nil {
 		return pluginapi.AuthRefreshResponse{}, err
+	}
+	if refreshed.Credential.JobToken != "" || refreshed.Credential.DeviceToken != "" {
+		runtime, runtimeErr := cosy.DeriveRuntimeFields(rand.Reader, cosy.RuntimeFieldInput{
+			UID: refreshed.Credential.UserID, OrganizationID: refreshed.Credential.OrganizationID,
+			OrganizationTags: refreshed.Credential.OrganizationTags, DataPolicyAgreed: true,
+			SecurityOAuthToken: refreshed.Credential.AccessToken,
+		})
+		if runtimeErr != nil {
+			return pluginapi.AuthRefreshResponse{}, runtimeErr
+		}
+		refreshed.Credential.RuntimeInfo = runtime.EncryptUserInfo
+		refreshed.Credential.RuntimeKey = runtime.Key
 	}
 	data, err := authData(refreshed.Credential, "")
 	if err != nil {

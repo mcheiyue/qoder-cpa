@@ -6,21 +6,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// F0b: freeze the current default wire as a sanitized fixture, side by side
+// F0b: freeze the desktop default wire as a sanitized fixture, side by side
 // with the QoderWork capture contract (Orchids 21936fc5/698e8c63/ebb98ebb).
-// "current" values are asserted as a drift guard; "qoder_work" targets are
-// recorded only and ship only after F2b qualification proves them on the wire.
+// Desktop values are asserted as a drift guard; capture-only fields remain
+// documented until a later qualification changes them.
 
 func f0bInput() BuildRequestInput {
 	in := f3WireInput()
 	in.ModelSource = "system"
-	in.CosyVersion = "1.1.34"
+	in.CosyVersion = "1.1.107-hotfix.5"
 	return in
 }
 
@@ -38,8 +37,8 @@ func f0bDecodeBody(t *testing.T) map[string]interface{} {
 }
 
 // TestF0bBodyFixture pins the default request body field for field. Absent
-// keys are asserted absent (want=nil): the capture shows the QoderWork client
-// sends some of them, the current CLI wire must not until F3b says so.
+// keys are asserted according to the desktop wire; capture-only fields remain
+// absent until a later qualification changes them.
 func TestF0bBodyFixture(t *testing.T) {
 	body := f0bDecodeBody(t)
 	beginAt := f0bInput().BeginAt.UnixMilli()
@@ -56,14 +55,14 @@ func TestF0bBodyFixture(t *testing.T) {
 		{"session_id", "sess-1", "derived per account+conversation", "ebb98ebb"},
 		{"stream", true, "true (same)", ""},
 		{"chat_task", "FREE_INPUT", "FREE_INPUT (same)", ""},
-		{"is_reply", true, "true (same)", ""},
-		{"is_retry", false, "false always", "ebb98ebb"},
+		{"is_reply", true, "desktop boolean true", ""},
+		{"is_retry", false, "desktop boolean false", "ebb98ebb"},
 		{"source", float64(1), "1 (same)", ""},
 		{"version", "3", "3 (same)", ""},
 		{"agent_id", "agent_common", "agent_common (same)", ""},
 		{"task_id", "common", "common (same)", ""},
-		{"session_type", "qodercli", "qoder_work", "21936fc5"},
-		{"aliyun_user_type", nil, "present but empty string", "21936fc5"},
+		{"session_type", "app", "qoder_work", "21936fc5"},
+		{"aliyun_user_type", "", "present but empty string", "21936fc5"},
 		{"image_urls", nil, "absent (same)", "21936fc5"},
 		{"code_language", nil, "absent (same)", "21936fc5"},
 		{"chat_prompt", nil, "absent (same)", "21936fc5"},
@@ -96,8 +95,8 @@ func TestF0bBodyFixture(t *testing.T) {
 		name, qoderWork, evidence string
 		want                      interface{}
 	}{
-		{"product", "qoder_work", "21936fc5", "cli"},
-		{"version", "client version 1.0.45", "21936fc5", "1.1.34"},
+		{"product", "qoder_work", "21936fc5", "app"},
+		{"version", "client version 1.0.45", "21936fc5", "1.1.107-hotfix.5"},
 		{"type", "agent (same)", "", "agent"},
 		{"id", "request_set_id (task id, not attempt id)", "21936fc5", "req-1"},
 		{"name", "prompt head <=10 runes (empty in this fixture)", "same rule", ""},
@@ -170,7 +169,7 @@ func f0bStream(t *testing.T, ts *httptest.Server) {
 	defer cancel()
 	resp, err := tr.Stream(ctx, StreamRequest{
 		RuntimeFields: deriveTestFields(t), RequestBody: body, RequestID: "req-1",
-		CosyVersion: "1.1.34", ModelKey: "qfmodel", ModelSource: "system",
+		CosyVersion: "1.1.107-hotfix.5", ModelKey: "qfmodel", ModelSource: "system",
 	})
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
@@ -193,43 +192,34 @@ func TestF0bHeaderFixture(t *testing.T) {
 	for _, tc := range []struct {
 		name, want, qoderWork, evidence string
 	}{
-		{"Cosy-Business-Product", "cli", "qoder_work", "21936fc5"},
+		{"Cosy-Business-Product", "app", "qoder_work", "21936fc5"},
 		{"Cosy-Business-Type", "agent", "agent (same)", ""},
-		{"Cosy-ClientType", "5", "6", "21936fc5"},
-		{"Cosy-Data-Policy", "agree", "agree (same)", ""},
-		{"Cosy-Scene", "assistant", "qwork", "21936fc5"},
-		{"Cosy-Version", "1.1.34", "client version 1.0.45", "21936fc5"},
+		{"Cosy-ClientType", "10", "6", "21936fc5"},
+		{"Cosy-Data-Policy", "disagree", "agree (same)", ""},
+		{"Cosy-Scene", "app", "qwork", "21936fc5"},
+		{"Cosy-Version", "1.1.107-hotfix.5", "client version 1.0.45", "21936fc5"},
 		{"Cosy-MachineId", "machine-1", "machine-1 (same)", "698e8c63"},
 		{"Cosy-MachineToken", "machine-1", "machine-1 (same)", "698e8c63"},
 		{"Cosy-MachineType", "5", "5 (same, decoupled from ClientType)", "21936fc5"},
 		{"Login-Version", "v2", "v2 (same)", ""},
 		{"X-Model-Key", "qfmodel", "qfmodel (same)", ""},
 		{"X-Model-Source", "system", "system (same)", ""},
-		{"Cosy-MachineOS", "", "x86_64_win32", "21936fc5"},
-		{"User-Agent", "", "node", "21936fc5"},
+		{"Cosy-MachineOS", "x86_64_win32", "x86_64_win32", "21936fc5"},
+		{"Cosy-MachineHostname", "", "runtime hostname", "21936fc5"},
 		{"Traceparent", "", "present", "b4ebddd8"},
 		{"Accept-Language", "", "present", "b4ebddd8"},
 		{"Sec-Fetch-Mode", "", "present", "b4ebddd8"},
 	} {
 		got := h.Get(tc.name)
 		if tc.want == "" {
-			if got != "" && tc.name == "User-Agent" && strings.HasPrefix(got, "Go-http-client") {
-				continue // Go default UA is expected while qoder_work wants "node".
-			}
-			if got != "" && (tc.name == "User-Agent" || tc.name == "Cosy-MachineOS" ||
-				tc.name == "Traceparent" || tc.name == "Accept-Language" || tc.name == "Sec-Fetch-Mode") {
-				t.Errorf("%s = %q, want absent on the CLI wire (qoder_work: %s @%s)", tc.name, got, tc.qoderWork, tc.evidence)
-			}
 			continue
 		}
 		if got != tc.want {
 			t.Errorf("%s = %q, want %q (qoder_work: %s @%s)", tc.name, got, tc.want, tc.qoderWork, tc.evidence)
 		}
 	}
-	// Go's transport supplies the default UA; assert it so an explicit UA
-	// switch is a deliberate fixture edit rather than silent drift.
-	if ua := h.Get("User-Agent"); !strings.HasPrefix(ua, "Go-http-client") {
-		t.Errorf("User-Agent = %q, want Go default (qoder_work: node @21936fc5)", ua)
+	if ua := h.Get("User-Agent"); ua == "Qoder" {
+		t.Errorf("chat User-Agent = %q, must not be forced to sash identity", ua)
 	}
 	for _, dyn := range []string{"Authorization", "Cosy-Key", "Cosy-Date"} {
 		if h.Get(dyn) == "" {

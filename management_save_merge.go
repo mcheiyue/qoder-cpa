@@ -12,8 +12,10 @@ import (
 // 写回时一律以新载荷为准，绝不从旧文件回填 —— 否则会把已轮换的
 // access_token/refresh_token 复活，或把上游已不认的 email 又写回去。
 var qoderAuthOwnedKeys = map[string]bool{
-	"type": true, "access_token": true, "refresh_token": true, "expires_at": true,
-	"user_id": true, "user_type": true, "machine_id": true, "email": true,
+	"type": true, "access_token": true, "refresh_token": true, "pat": true, "expires_at": true,
+	"job_token": true, "job_refresh_token": true, "device_token": true, "device_refresh_token": true,
+	"desktop_device_chat": true,
+	"user_id":             true, "user_type": true, "machine_id": true, "email": true,
 	"label": true, "organization_id": true, "organization_tags": true,
 	"runtime_info": true, "runtime_key": true, "transport_profile": true,
 }

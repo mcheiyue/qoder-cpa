@@ -18,6 +18,12 @@ func main() {}
 func handleMethod(method string, raw []byte) ([]byte, error) {
 	switch method {
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
+		var lifecycle struct {
+			ConfigYAML []byte `json:"config_yaml"`
+		}
+		if err := json.Unmarshal(raw, &lifecycle); err == nil {
+			configurePlugin(lifecycle.ConfigYAML)
+		}
 		// 注册即启动每日 credits 领取循环（幂等；goroutine 自延迟 2s）。
 		startCampaignsOps()
 		return okEnvelope(registration())
@@ -36,7 +42,7 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 		return notImplemented(method)
 	case pluginabi.MethodAuthIdentifier, pluginabi.MethodAuthParse,
 		pluginabi.MethodAuthLoginStart, pluginabi.MethodAuthLoginPoll,
-		pluginabi.MethodAuthRefresh:
+		pluginabi.MethodAuthRefresh, "auth.pat":
 		return handleAuthMethod(method, raw)
 	case pluginabi.MethodModelStatic, pluginabi.MethodModelForAuth:
 		return handleModelMethod(method, raw)
@@ -80,6 +86,8 @@ func handleAuthMethod(method string, raw []byte) ([]byte, error) {
 		result, err = defaultAuthService.poll(ctx, raw)
 	case pluginabi.MethodAuthRefresh:
 		result, err = defaultAuthService.refresh(ctx, raw)
+	case "auth.pat":
+		result, err = defaultAuthService.pat(ctx, raw)
 	}
 	if err != nil {
 		return errorEnvelope("auth_error", err.Error()), nil
@@ -103,6 +111,8 @@ func managementHandle(raw []byte) ([]byte, error) {
 		kind = "accounts"
 	case path == "/qoder/accounts/profile":
 		kind = "profile"
+	case path == "/qoder/accounts/pat":
+		kind = "pat"
 	case path == "/qoder/accounts/quota/refresh":
 		kind = "quota-refresh"
 	case path == "/qoder/accounts/campaigns/refresh":

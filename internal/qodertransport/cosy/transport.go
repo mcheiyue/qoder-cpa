@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mcheiyue/qoder-cpa/internal/qoderidentity"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/qoderstream"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/streamlife"
 )
@@ -114,7 +115,12 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 	if !req.RuntimeFields.Complete() {
 		return nil, fmt.Errorf("cosy: runtime fields incomplete")
 	}
-	parts, err := BuildHTTPRequestAt(t.endpoint, req.RequestBody, req.RuntimeFields, req.RequestID, req.CosyVersion, t.clock())
+	identity := qoderidentity.Desktop()
+	cosyVersion := req.CosyVersion
+	if cosyVersion == "" {
+		cosyVersion = identity.CosyVersion
+	}
+	parts, err := BuildHTTPRequestAt(t.endpoint, req.RequestBody, req.RuntimeFields, req.RequestID, cosyVersion, t.clock())
 	if err != nil {
 		return nil, fmt.Errorf("cosy: build request: %w", err)
 	}
@@ -138,14 +144,14 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 	httpReq.Header.Set("Content-Type", "application/json")
 	product := req.BusinessProduct
 	if product == "" {
-		product = "cli"
+		product = identity.BusinessProduct
 	}
 	httpReq.Header.Set("Cosy-Business-Product", product)
 	httpReq.Header.Set("Cosy-Business-Type", "agent")
-	httpReq.Header.Set("Cosy-ClientType", "5")
+	httpReq.Header.Set("Cosy-ClientType", identity.ClientType)
 	dataPolicy := t.dataPolicy
 	if dataPolicy == "" {
-		dataPolicy = "agree"
+		dataPolicy = identity.DataPolicy
 	}
 	httpReq.Header.Set("Cosy-Data-Policy", dataPolicy)
 	httpReq.Header.Set("Cosy-Date", parts.Date)
@@ -153,8 +159,10 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 	if t.machineID != "" {
 		httpReq.Header.Set("Cosy-MachineId", t.machineID)
 		httpReq.Header.Set("Cosy-MachineToken", t.machineID)
-		httpReq.Header.Set("Cosy-MachineType", "5")
+		httpReq.Header.Set("Cosy-MachineType", identity.MachineType)
 	}
+	httpReq.Header.Set("Cosy-MachineOS", identity.MachineOS)
+	httpReq.Header.Set("Cosy-MachineHostname", identity.MachineHostname)
 	if t.userID != "" {
 		httpReq.Header.Set("Cosy-User", t.userID)
 	}
@@ -168,7 +176,7 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 		httpReq.Header.Set("X-Model-Key", req.ModelKey)
 		httpReq.Header.Set("X-Model-Source", req.ModelSource)
 	}
-	httpReq.Header.Set("Cosy-Scene", "assistant")
+	httpReq.Header.Set("Cosy-Scene", identity.Scene)
 	httpReq.Header.Set("Cosy-Version", parts.CosyVersion)
 	httpReq.Header.Set("Login-Version", "v2")
 	for k, v := range req.HeaderOverrides {

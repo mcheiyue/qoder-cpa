@@ -38,10 +38,19 @@ const (
 
 // Credential holds the persistent state for an authenticated Qoder account.
 type Credential struct {
-	AccessToken  string
-	RefreshToken string
-	ExpiresAt    time.Time
-	UserID       string
+	// AccessToken/RefreshToken remain the active legacy/CLI pair. Desktop
+	// accounts mirror the active job or device pair here without removing the
+	// dedicated pairs below.
+	AccessToken        string
+	RefreshToken       string
+	PAT                string
+	ExpiresAt          time.Time
+	JobToken           string
+	JobRefreshToken    string
+	DeviceToken        string
+	DeviceRefreshToken string
+	DesktopDeviceChat  bool
+	UserID             string
 	// UserType is the account class from Qoder quota/profile endpoints
 	// (e.g. personal_standard). Empty means missing: never fill it with a
 	// static account class.
@@ -61,19 +70,25 @@ type Credential struct {
 // Label/Email are display metadata read by the host and cpamp; when absent they
 // fall back to the file name (qoder-<64 hex>).
 type StorageJSON struct {
-	AccessToken      string           `json:"access_token"`
-	RefreshToken     string           `json:"refresh_token"`
-	ExpiresAt        time.Time        `json:"expires_at"`
-	UserID           string           `json:"user_id"`
-	UserType         string           `json:"user_type,omitempty"`
-	MachineID        MachineID        `json:"machine_id,omitempty"`
-	Email            string           `json:"email"`
-	Label            string           `json:"label,omitempty"`
-	OrganizationID   string           `json:"organization_id,omitempty"`
-	OrganizationTags []string         `json:"organization_tags,omitempty"`
-	RuntimeInfo      string           `json:"runtime_info,omitempty"`
-	RuntimeKey       string           `json:"runtime_key,omitempty"`
-	Profile          TransportProfile `json:"transport_profile"`
+	AccessToken        string           `json:"access_token"`
+	RefreshToken       string           `json:"refresh_token"`
+	PAT                string           `json:"pat,omitempty"`
+	ExpiresAt          time.Time        `json:"expires_at"`
+	JobToken           string           `json:"job_token,omitempty"`
+	JobRefreshToken    string           `json:"job_refresh_token,omitempty"`
+	DeviceToken        string           `json:"device_token,omitempty"`
+	DeviceRefreshToken string           `json:"device_refresh_token,omitempty"`
+	DesktopDeviceChat  bool             `json:"desktop_device_chat,omitempty"`
+	UserID             string           `json:"user_id"`
+	UserType           string           `json:"user_type,omitempty"`
+	MachineID          MachineID        `json:"machine_id,omitempty"`
+	Email              string           `json:"email"`
+	Label              string           `json:"label,omitempty"`
+	OrganizationID     string           `json:"organization_id,omitempty"`
+	OrganizationTags   []string         `json:"organization_tags,omitempty"`
+	RuntimeInfo        string           `json:"runtime_info,omitempty"`
+	RuntimeKey         string           `json:"runtime_key,omitempty"`
+	Profile            TransportProfile `json:"transport_profile"`
 }
 
 // Transaction is the in-memory state for a device login polling session.
@@ -153,36 +168,48 @@ func newMachineID() (MachineID, error) {
 // FromCredential constructs a StorageJSON from a Credential.
 func FromCredential(c Credential) StorageJSON {
 	return StorageJSON{
-		AccessToken:      c.AccessToken,
-		RefreshToken:     c.RefreshToken,
-		ExpiresAt:        c.ExpiresAt,
-		UserID:           c.UserID,
-		UserType:         c.UserType,
-		MachineID:        c.MachineID,
-		Email:            c.Email,
-		OrganizationID:   c.OrganizationID,
-		OrganizationTags: append([]string(nil), c.OrganizationTags...),
-		RuntimeInfo:      c.RuntimeInfo,
-		RuntimeKey:       c.RuntimeKey,
-		Profile:          c.Profile,
+		AccessToken:        c.AccessToken,
+		RefreshToken:       c.RefreshToken,
+		PAT:                c.PAT,
+		ExpiresAt:          c.ExpiresAt,
+		JobToken:           c.JobToken,
+		JobRefreshToken:    c.JobRefreshToken,
+		DeviceToken:        c.DeviceToken,
+		DeviceRefreshToken: c.DeviceRefreshToken,
+		DesktopDeviceChat:  c.DesktopDeviceChat,
+		UserID:             c.UserID,
+		UserType:           c.UserType,
+		MachineID:          c.MachineID,
+		Email:              c.Email,
+		OrganizationID:     c.OrganizationID,
+		OrganizationTags:   append([]string(nil), c.OrganizationTags...),
+		RuntimeInfo:        c.RuntimeInfo,
+		RuntimeKey:         c.RuntimeKey,
+		Profile:            c.Profile,
 	}
 }
 
 // ToCredential converts StorageJSON back to a Credential.
 func (s StorageJSON) ToCredential() Credential {
 	return Credential{
-		AccessToken:      s.AccessToken,
-		RefreshToken:     s.RefreshToken,
-		ExpiresAt:        s.ExpiresAt,
-		UserID:           s.UserID,
-		UserType:         s.UserType,
-		MachineID:        s.MachineID,
-		Email:            s.Email,
-		OrganizationID:   s.OrganizationID,
-		OrganizationTags: append([]string(nil), s.OrganizationTags...),
-		RuntimeInfo:      s.RuntimeInfo,
-		RuntimeKey:       s.RuntimeKey,
-		Profile:          s.Profile,
+		AccessToken:        s.AccessToken,
+		RefreshToken:       s.RefreshToken,
+		PAT:                s.PAT,
+		ExpiresAt:          s.ExpiresAt,
+		JobToken:           s.JobToken,
+		JobRefreshToken:    s.JobRefreshToken,
+		DeviceToken:        s.DeviceToken,
+		DeviceRefreshToken: s.DeviceRefreshToken,
+		DesktopDeviceChat:  s.DesktopDeviceChat,
+		UserID:             s.UserID,
+		UserType:           s.UserType,
+		MachineID:          s.MachineID,
+		Email:              s.Email,
+		OrganizationID:     s.OrganizationID,
+		OrganizationTags:   append([]string(nil), s.OrganizationTags...),
+		RuntimeInfo:        s.RuntimeInfo,
+		RuntimeKey:         s.RuntimeKey,
+		Profile:            s.Profile,
 	}
 }
 

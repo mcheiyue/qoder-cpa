@@ -48,10 +48,11 @@ type wireUsage struct {
 }
 
 type wireUsageDetail struct {
-	PromptTokens        int   `json:"prompt_tokens"`
-	CompletionTokens    int   `json:"completion_tokens"`
-	TotalTokens         int   `json:"total_tokens"`
-	Billable            *bool `json:"billable"`
+	PromptTokens        int      `json:"prompt_tokens"`
+	CompletionTokens    int      `json:"completion_tokens"`
+	TotalTokens         int      `json:"total_tokens"`
+	Credits             *float64 `json:"credits"`
+	Billable            *bool    `json:"billable"`
 	PromptTokensDetails struct {
 		CachedTokens    int `json:"cached_tokens"`
 		CacheableTokens int `json:"cacheable_tokens"`
@@ -204,6 +205,7 @@ func classifyUsage(raw string) (SSEEvent, bool) {
 			ReasoningTokens:  wu.Usage.CompletionTokensDetails.ReasoningTokens,
 			CachedTokens:     wu.Usage.PromptTokensDetails.CachedTokens,
 			CacheableTokens:  wu.Usage.PromptTokensDetails.CacheableTokens,
+			Credits:          wu.Usage.Credits,
 			Billable:         wu.Usage.Billable,
 		},
 	}, true

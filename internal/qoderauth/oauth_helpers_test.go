@@ -135,7 +135,7 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.DevicePath != "/device/selectAccounts" || cfg.PollPath != "/api/v1/deviceToken/poll" {
 		t.Fatalf("device paths=%q %q", cfg.DevicePath, cfg.PollPath)
 	}
-	if cfg.ClientID != "qoder-cpa" {
-		t.Fatalf("ClientID=%q", cfg.ClientID)
+	if cfg.ClientID != "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa" {
+		t.Fatalf("ClientID=%q, want Qoder desktop client", cfg.ClientID)
 	}
 }

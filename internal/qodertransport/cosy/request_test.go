@@ -58,8 +58,8 @@ func TestBuildChatBody_MinimalInput(t *testing.T) {
 	if body.ModelConfig.Format != "openai" {
 		t.Errorf("model format: got %q, want %q", body.ModelConfig.Format, "openai")
 	}
-	if body.Business.Product != "cli" {
-		t.Errorf("business product: got %q, want %q", body.Business.Product, "cli")
+	if body.Business.Product != "app" {
+		t.Errorf("business product: got %q, want %q", body.Business.Product, "app")
 	}
 	if body.Business.Version != "1.1.34" {
 		t.Errorf("business version: got %q, want %q", body.Business.Version, "1.1.34")

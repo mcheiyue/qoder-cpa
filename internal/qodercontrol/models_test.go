@@ -115,7 +115,7 @@ func TestFetchModels_NoFakeModels(t *testing.T) {
 	}
 }
 
-func TestParseCatalogChatWinsAndAppOnlyModelsAreRetained(t *testing.T) {
+func TestParseCatalogAppWinsAndChatOnlyModelsAreRetained(t *testing.T) {
 	models, err := parseCatalog([]byte(`{"data":[{"app":[{"key":"shared","name":"App name"},{"key":"app-only","name":"QoDuck"}]},{"chat":[{"key":"shared","name":"Chat name"},{"key":"chat-only","name":"Chat only"}]},{"embedding":[{"key":"embed-only"}],"inline":[{"key":"inline-only"}],"quest":[{"key":"quest-only"}]}]}`))
 	if err != nil {
 		t.Fatalf("parseCatalog: %v", err)
@@ -123,14 +123,14 @@ func TestParseCatalogChatWinsAndAppOnlyModelsAreRetained(t *testing.T) {
 	if len(models) != 3 {
 		t.Fatalf("models=%+v, want only chat and app conversational entries", models)
 	}
-	wantIDs := []string{"shared", "chat-only", "app-only"}
+	wantIDs := []string{"shared", "app-only", "chat-only"}
 	for i, want := range wantIDs {
 		if models[i].ID != want {
 			t.Fatalf("models[%d].ID=%q, want %q (models=%+v)", i, models[i].ID, want, models)
 		}
 	}
-	if models[0].Name != "Chat name" || models[2].Name != "QoDuck" {
-		t.Fatalf("chat entry must win duplicates and app-only entry must survive: %+v", models)
+	if models[0].Name != "App name" || models[1].Name != "QoDuck" {
+		t.Fatalf("app entry must win duplicates and app-only entry must survive: %+v", models)
 	}
 }
 

@@ -19,10 +19,10 @@ func TestFetchSignedModelsCNProfileUsesGatewayCN(t *testing.T) {
 	var gotURL string
 	hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		gotURL = req.URL.String()
-		body := `{"data":[{"id":"qfmodel","name":"Qwen Flash"}]}`
+		body := cosy.EncodeBody([]byte(`{"data":[{"id":"qfmodel","name":"Qwen Flash"}]}`))
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(strings.NewReader(body)),
+			Body:       io.NopCloser(strings.NewReader(string(body))),
 			Header:     http.Header{"Content-Type": {"application/json"}},
 		}, nil
 	})}
@@ -54,10 +54,10 @@ func TestFetchSignedModelsIntlProfileKeepsIntlEndpoint(t *testing.T) {
 	var gotURL string
 	hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		gotURL = req.URL.String()
-		body := `{"data":[{"id":"qfmodel","name":"Qwen Flash"}]}`
+		body := cosy.EncodeBody([]byte(`{"data":[{"id":"qfmodel","name":"Qwen Flash"}]}`))
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(strings.NewReader(body)),
+			Body:       io.NopCloser(strings.NewReader(string(body))),
 			Header:     http.Header{"Content-Type": {"application/json"}},
 		}, nil
 	})}

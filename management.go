@@ -131,6 +131,7 @@ func managementRegister() map[string]any {
 		"routes": []map[string]string{
 			{"method": http.MethodGet, "path": "/qoder/accounts"},
 			{"method": http.MethodPost, "path": "/qoder/accounts/profile"},
+			{"method": http.MethodPost, "path": "/qoder/accounts/pat"},
 			{"method": http.MethodPost, "path": "/qoder/accounts/quota/refresh"},
 			{"method": http.MethodGet, "path": "/qoder/models"},
 			{"method": http.MethodPost, "path": "/qoder/accounts/campaigns/refresh"},
@@ -160,6 +161,8 @@ func (h managementHandler) HandleManagement(ctx context.Context, request plugina
 		return defaultManagementService.accounts(ctx)
 	case "profile":
 		return defaultManagementService.updateProfile(ctx, request.Body)
+	case "pat":
+		return defaultManagementService.addPAT(ctx, request.Body)
 	case "quota-refresh":
 		return defaultManagementService.refreshQuota(ctx, request.Body)
 	case "models":

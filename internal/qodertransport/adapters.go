@@ -10,16 +10,16 @@ import (
 	"time"
 
 	"github.com/mcheiyue/qoder-cpa/internal/qoderauth"
+	"github.com/mcheiyue/qoder-cpa/internal/qoderidentity"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/bearer"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/cosy"
 )
 
-const defaultCosyVersion = "1.1.34"
-
 // NewCredentialSelector builds the three explicit adapters for one account.
 func NewCredentialSelector(client *http.Client, cred qoderauth.Credential, resolve ModelResolver) (*Selector, error) {
+	identity := qoderidentity.Desktop()
 	cosyConfig := func(endpoint cosy.Endpoint) cosy.Config {
-		return cosy.Config{HTTPClient: client, Endpoint: endpoint, MachineID: string(cred.MachineID), UserID: cred.UserID, OrganizationID: cred.OrganizationID, OrganizationTags: cred.OrganizationTags, DataPolicy: "agree"}
+		return cosy.Config{HTTPClient: client, Endpoint: endpoint, MachineID: string(cred.MachineID), UserID: cred.UserID, OrganizationID: cred.OrganizationID, OrganizationTags: cred.OrganizationTags, DataPolicy: identity.DataPolicy}
 	}
 	cosy2, err := cosy.NewTransport(cosyConfig(cosy.EndpointAPI2))
 	if err != nil {
@@ -87,8 +87,9 @@ func (a *cosyAdapter) StreamChat(ctx context.Context, req StreamRequest) (Stream
 		return nil, err
 	}
 	response, err := a.transport.Stream(ctx, cosy.StreamRequest{
-		RuntimeFields: a.runtime, RequestBody: body, RequestID: req.ID, CosyVersion: defaultCosyVersion,
+		RuntimeFields: a.runtime, RequestBody: body, RequestID: req.ID, CosyVersion: qoderidentity.Desktop().CosyVersion,
 		ModelKey: input.ModelKey, ModelSource: input.ModelSource, BusinessProduct: input.BusinessProduct,
+		HeaderOverrides: req.HeaderOverrides,
 	})
 	if err != nil {
 		return nil, err

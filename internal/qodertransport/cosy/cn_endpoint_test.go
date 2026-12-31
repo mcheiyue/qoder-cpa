@@ -18,7 +18,7 @@ func TestCatalogURLCN(t *testing.T) {
 	if err != nil {
 		t.Fatalf("catalogURL(EndpointCN): %v", err)
 	}
-	const want = "https://gateway.qoder.com.cn/algo/api/v2/model/list"
+	const want = "https://gateway.qoder.com.cn/algo/api/v2/model/list?Encode=1"
 	if u != want {
 		t.Errorf("catalogURL(EndpointCN)=%q, want %q", u, want)
 	}

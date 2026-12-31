@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 const (
@@ -19,7 +20,10 @@ func registration() map[string]any {
 			"Version":          version,
 			"Author":           author,
 			"GitHubRepository": repoURL,
-			"ConfigFields":     []map[string]any{},
+			"ConfigFields": []pluginapi.ConfigField{{
+				Name: paidContinueConfigKey, Type: pluginapi.ConfigFieldTypeBoolean, Default: false,
+				Description: "retry Qoder 145/146 once with Cosy-Paid-Confirmed=true",
+			}},
 		},
 		"capabilities": map[string]any{
 			"auth_provider":           true,

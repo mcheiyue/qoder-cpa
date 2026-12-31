@@ -15,21 +15,28 @@ import (
 // OAuthConfig holds the Qoder Device OAuth endpoint contracts.
 // Production URLs are HTTPS+allowlisted; loopback allowed only in tests.
 type OAuthConfig struct {
-	BaseURL    string
-	APIBaseURL string
-	DevicePath string
-	PollPath   string
-	ClientID   string
+	BaseURL             string
+	APIBaseURL          string
+	DevicePath          string
+	PollPath            string
+	JobTokenPath        string
+	JobTokenRefreshPath string
+	DeviceRefreshPath   string
+	DeviceTokenFallback bool
+	ClientID            string
 }
 
 // DefaultConfig returns the official Qoder Device OAuth endpoints.
 func DefaultConfig() OAuthConfig {
 	return OAuthConfig{
-		BaseURL:    "https://qoder.com",
-		APIBaseURL: "https://openapi.qoder.sh",
-		DevicePath: "/device/selectAccounts",
-		PollPath:   "/api/v1/deviceToken/poll",
-		ClientID:   "qoder-cpa",
+		BaseURL:             "https://qoder.com",
+		APIBaseURL:          "https://openapi.qoder.sh",
+		DevicePath:          "/device/selectAccounts",
+		PollPath:            "/api/v1/deviceToken/poll",
+		JobTokenPath:        "/api/v1/me/jobToken",
+		JobTokenRefreshPath: "/api/v1/jobToken/refresh",
+		DeviceRefreshPath:   "/api/v1/deviceToken/refresh",
+		ClientID:            "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa",
 	}
 }
 
@@ -76,6 +83,41 @@ type tokenPendingResponse struct {
 	ErrorDescription string `json:"error_description"`
 }
 
+type jobTokenResponse struct {
+	Token        string `json:"token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"`
+	ExpireTime   any    `json:"expire_time"`
+	ExpiresAt    any    `json:"expires_at"`
+}
+
+func jobExpiry(resp jobTokenResponse) time.Time {
+	for _, value := range []any{resp.ExpireTime, resp.ExpiresAt} {
+		if at := oauthEpochTime(value); at.After(time.Now()) {
+			return at
+		}
+	}
+	if resp.ExpiresIn > 0 {
+		return time.Now().Add(time.Duration(resp.ExpiresIn) * time.Millisecond)
+	}
+	return time.Now().Add(24 * time.Hour)
+}
+
+func oauthEpochTime(value any) time.Time {
+	switch v := value.(type) {
+	case float64:
+		if v < 1e12 {
+			v *= 1000
+		}
+		return time.UnixMilli(int64(v))
+	case string:
+		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(v)); err == nil {
+			return at
+		}
+	}
+	return time.Time{}
+}
+
 // DeviceLogin initiates the Qoder Device OAuth flow.
 func DeviceLogin(ctx context.Context, req DeviceLoginRequest) (*DeviceLoginResponse, error) {
 	_ = ctx
@@ -117,6 +159,9 @@ func DeviceLogin(ctx context.Context, req DeviceLoginRequest) (*DeviceLoginRespo
 	query.Set("challenge", challenge)
 	query.Set("challenge_method", "S256")
 	query.Set("machine_id", string(machineID))
+	if req.Config.ClientID != "" {
+		query.Set("client_id", req.Config.ClientID)
+	}
 	query.Set("nonce", nonce)
 	query.Set("directLogin", "false")
 	verifyURL.RawQuery = query.Encode()
@@ -200,11 +245,48 @@ func PollLogin(ctx context.Context, req PollLoginRequest) (*PollStatus, error) {
 			}
 		}
 		cred := &Credential{
-			AccessToken:  tokResp.AccessToken,
-			RefreshToken: tokResp.RefreshToken,
-			ExpiresAt:    expiresAt,
-			UserID:       tokResp.UserID,
-			MachineID:    txn.Machine,
+			AccessToken:        tokResp.AccessToken,
+			RefreshToken:       tokResp.RefreshToken,
+			ExpiresAt:          expiresAt,
+			UserID:             tokResp.UserID,
+			MachineID:          txn.Machine,
+			DeviceToken:        tokResp.AccessToken,
+			DeviceRefreshToken: tokResp.RefreshToken,
+		}
+		if req.Config.JobTokenPath == "" {
+			txn.Status = TransactionSuccess
+			txn.Credential = cred
+			defaultStore.delete(req.TransactionID)
+			return &PollStatus{Status: TransactionSuccess, Credential: cred}, nil
+		}
+		jobPath := req.Config.JobTokenPath
+		jobURL, err := url.Parse(strings.TrimRight(req.Config.APIBaseURL, "/") + jobPath)
+		if err != nil {
+			return nil, fmt.Errorf("qoderauth: building job token URL: %w", err)
+		}
+		jobBody, err := json.Marshal(map[string]string{"clientId": req.Config.ClientID})
+		if err != nil {
+			return nil, fmt.Errorf("qoderauth: encoding job token request: %w", err)
+		}
+		jobRespBody, jobStatus, err := doJSONRequest(ctx, req.Client, http.MethodPost, jobURL.String(), tokResp.AccessToken, jobBody)
+		if err != nil {
+			return nil, err
+		}
+		if jobStatus >= 200 && jobStatus < 300 {
+			var job jobTokenResponse
+			if err := json.Unmarshal(jobRespBody, &job); err != nil || strings.TrimSpace(job.Token) == "" {
+				return nil, fmt.Errorf("%w: job token response", ErrMalformedResponse)
+			}
+			cred.AccessToken = strings.TrimSpace(job.Token)
+			cred.RefreshToken = strings.TrimSpace(job.RefreshToken)
+			cred.JobToken = cred.AccessToken
+			cred.JobRefreshToken = cred.RefreshToken
+			cred.ExpiresAt = jobExpiry(job)
+		} else if req.Config.DeviceTokenFallback && jobStatus >= 400 && jobStatus < 500 {
+			// Qoder CN's CLI uses the device pair when its job-token exchange is refused.
+			cred.DesktopDeviceChat = true
+		} else {
+			return nil, fmt.Errorf("qoderauth: job token exchange failed (HTTP %d)", jobStatus)
 		}
 		txn.Status = TransactionSuccess
 		txn.Credential = cred
@@ -238,6 +320,34 @@ func PollLogin(ctx context.Context, req PollLoginRequest) (*PollStatus, error) {
 		defaultStore.delete(req.TransactionID)
 		return nil, fmt.Errorf("%w: %s", ErrUpstreamFailed, pendResp.Error)
 	}
+}
+
+func doJSONRequest(ctx context.Context, client *http.Client, method, endpoint, token string, body []byte) ([]byte, int, error) {
+	if client == nil {
+		return nil, 0, errors.New("qoderauth: nil HTTP client")
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, strings.NewReader(string(body)))
+	if err != nil {
+		return nil, 0, fmt.Errorf("qoderauth: building request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %v", ErrUpstreamFailed, err)
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("%w: %v", ErrMalformedResponse, err)
+	}
+	if len(respBody) > maxResponseBodyBytes {
+		return nil, resp.StatusCode, ErrResponseTooLarge
+	}
+	return respBody, resp.StatusCode, nil
 }
 
 func doPollRequest(ctx context.Context, client *http.Client, endpoint string) ([]byte, int, error) {

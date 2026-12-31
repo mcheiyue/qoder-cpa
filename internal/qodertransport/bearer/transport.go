@@ -93,6 +93,7 @@ type StreamRequest struct {
 	ParallelToolCalls   *bool
 	RequestID           string
 	SessionID           string
+	HeaderOverrides     map[string]string
 }
 
 // StreamResponse holds the SSE parser for a streaming response.
@@ -137,6 +138,9 @@ func (t *Transport) Stream(ctx context.Context, req StreamRequest) (*StreamRespo
 	httpReq.Header.Set("Connection", "keep-alive")
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("User-Agent", t.userAgent)
+	for k, v := range req.HeaderOverrides {
+		httpReq.Header.Set(k, v)
+	}
 	httpReq.ContentLength = int64(len(body))
 
 	resp, err := t.httpClient.Do(httpReq)

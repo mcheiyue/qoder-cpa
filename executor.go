@@ -30,6 +30,7 @@ type executorService struct {
 	hostCall        func(string, any) (json.RawMessage, error)
 	selectorFactory func(*http.Client, qoderauth.Credential, qodertransport.ModelResolver) (transportSelector, error)
 	registry        *modelRegistry
+	paidContinue    func() bool
 }
 
 var defaultExecutorService = executorService{
@@ -37,7 +38,8 @@ var defaultExecutorService = executorService{
 	selectorFactory: func(client *http.Client, cred qoderauth.Credential, resolve qodertransport.ModelResolver) (transportSelector, error) {
 		return qodertransport.NewCredentialSelector(client, cred, resolve)
 	},
-	registry: defaultModelRegistry,
+	registry:     defaultModelRegistry,
+	paidContinue: continueWithCredits.Load,
 }
 
 func (s executorService) open(ctx context.Context, req rpcExecutorRequest) (qodertransport.StreamHandle, error) {
@@ -83,9 +85,11 @@ func (s executorService) open(ctx context.Context, req rpcExecutorRequest) (qode
 		requestID = strings.TrimSpace(req.AuthID)
 	}
 	sessionID := strings.TrimSpace(req.Headers.Get("X-Session-Id"))
-	return queueAwait(ctx, transport, qodertransport.StreamRequest{
+	return paidContinueAwait(func(next qodertransport.StreamRequest) (qodertransport.StreamHandle, error) {
+		return queueAwait(ctx, transport, next, defaultQueueWaitPolicy())
+	}, qodertransport.StreamRequest{
 		Body: req.Payload, ID: requestID, SessionID: sessionID,
-	}, defaultQueueWaitPolicy())
+	}, s.paidContinue)
 }
 
 func isChatExecutorFormat(format string) bool {

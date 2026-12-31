@@ -30,7 +30,7 @@ func cosyEventChunk(id, model string, event cosy.SSEEvent, state *handleState) (
 		if event.Usage == nil {
 			return nil, false, nil
 		}
-		return usageChunk(id, model, event.Usage.PromptTokens, event.Usage.CompletionTokens, event.Usage.TotalTokens, event.Usage.ReasoningTokens, event.Usage.CachedTokens, event.Usage.CacheableTokens, event.Usage.Billable)
+		return usageChunk(id, model, event.Usage.PromptTokens, event.Usage.CompletionTokens, event.Usage.TotalTokens, event.Usage.ReasoningTokens, event.Usage.CachedTokens, event.Usage.CacheableTokens, event.Usage.Credits, event.Usage.Billable)
 	case cosy.SSETerminal:
 		if state.terminal {
 			return nil, false, nil
@@ -80,7 +80,7 @@ func bearerEventChunk(id, model string, event bearer.SSEEvent, state *handleStat
 			return nil, false, nil
 		}
 		// bearer wire carries no capture fields yet; F6 locks them on the cosy path only.
-		return usageChunk(id, model, event.Usage.PromptTokens, event.Usage.CompletionTokens, event.Usage.TotalTokens, event.Usage.ReasoningTokens, event.Usage.CachedTokens, 0, nil)
+		return usageChunk(id, model, event.Usage.PromptTokens, event.Usage.CompletionTokens, event.Usage.TotalTokens, event.Usage.ReasoningTokens, event.Usage.CachedTokens, 0, nil, nil)
 	case bearer.SSETerminal:
 		if state.terminal {
 			return nil, false, nil
@@ -112,8 +112,8 @@ func deltaChunk(id, model string, delta chatDelta) ([]byte, bool, error) {
 	return chunk, true, err
 }
 
-func usageChunk(id, model string, prompt, completion, total, reasoning, cached, cacheable int, billable *bool) ([]byte, bool, error) {
-	usage := &chatUsage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total, Billable: billable}
+func usageChunk(id, model string, prompt, completion, total, reasoning, cached, cacheable int, credits *float64, billable *bool) ([]byte, bool, error) {
+	usage := &chatUsage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total, Credits: credits, Billable: billable}
 	usage.CompletionTokensDetails.ReasoningTokens = reasoning
 	usage.PromptTokensDetails.CachedTokens = cached
 	usage.PromptTokensDetails.CacheableTokens = cacheable

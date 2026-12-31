@@ -37,10 +37,11 @@ XcW+ML9FoCI6AOvOzwIDAQAB
 
 // RuntimeFieldInput is the exact AES plaintext for runtime fields.
 type RuntimeFieldInput struct {
-	UID              string   `json:"uid"`
-	OrganizationID   string   `json:"organization_id"`
-	OrganizationTags []string `json:"organization_tags"`
-	DataPolicyAgreed bool     `json:"data_policy_agreed"`
+	UID                string   `json:"uid"`
+	OrganizationID     string   `json:"organization_id"`
+	OrganizationTags   []string `json:"organization_tags"`
+	DataPolicyAgreed   bool     `json:"data_policy_agreed"`
+	SecurityOAuthToken string   `json:"security_oauth_token"`
 }
 
 // RuntimeFields holds the derived per-account authentication pair.

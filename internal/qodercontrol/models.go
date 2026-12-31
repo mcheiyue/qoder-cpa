@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mcheiyue/qoder-cpa/internal/qoderauth"
+	"github.com/mcheiyue/qoder-cpa/internal/qoderidentity"
 	"github.com/mcheiyue/qoder-cpa/internal/qodertransport/cosy"
 )
 
@@ -102,10 +103,11 @@ func (c *Client) fetchSignedModels(ctx context.Context, cred qoderauth.Credentia
 	if _, err := rand.Read(requestID); err != nil {
 		return nil, ErrModelUnavailable
 	}
+	identity := qoderidentity.Desktop()
 	parts, err := cosy.BuildCatalogRequestAt(ep, cosy.RuntimeFields{
 		EncryptUserInfo: cred.RuntimeInfo,
 		Key:             cred.RuntimeKey,
-	}, "qoder-"+hex.EncodeToString(requestID), "1.1.34", time.Now())
+	}, "qoder-"+hex.EncodeToString(requestID), identity.CosyVersion, time.Now())
 	if err != nil {
 		return nil, ErrModelUnavailable
 	}
@@ -114,14 +116,22 @@ func (c *Client) fetchSignedModels(ctx context.Context, cred qoderauth.Credentia
 		return nil, ErrModelUnavailable
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("Authorization", parts.Authorization)
-	req.Header.Set("Cosy-Business-Product", "cli")
+	req.Header.Set("Cosy-Business-Product", identity.BusinessProduct)
 	req.Header.Set("Cosy-Business-Type", "agent")
-	req.Header.Set("Cosy-ClientType", "5")
-	req.Header.Set("Cosy-Data-Policy", "agree")
+	req.Header.Set("Cosy-ClientType", identity.ClientType)
+	req.Header.Set("Cosy-Data-Policy", identity.DataPolicy)
 	req.Header.Set("Cosy-Date", parts.Date)
 	req.Header.Set("Cosy-Key", parts.CosyKey)
-	req.Header.Set("Cosy-Scene", "assistant")
+	if cred.MachineID != "" {
+		req.Header.Set("Cosy-MachineId", string(cred.MachineID))
+		req.Header.Set("Cosy-MachineToken", string(cred.MachineID))
+		req.Header.Set("Cosy-MachineType", identity.MachineType)
+	}
+	req.Header.Set("Cosy-MachineOS", identity.MachineOS)
+	req.Header.Set("Cosy-MachineHostname", identity.MachineHostname)
+	req.Header.Set("Cosy-Scene", identity.Scene)
 	req.Header.Set("Cosy-User", cred.UserID)
 	if cred.OrganizationID != "" {
 		req.Header.Set("Cosy-Organization-Id", cred.OrganizationID)
@@ -140,7 +150,14 @@ func (c *Client) fetchSignedModels(ctx context.Context, cred qoderauth.Credentia
 	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || int64(len(body)) > c.config.BodyLimit {
 		return nil, ErrModelUnavailable
 	}
-	models, err := parseCatalog(body)
+	decoded := cosy.DecodeBody(body)
+	if len(decoded) == 0 {
+		return nil, ErrModelUnavailable
+	}
+	if int64(len(decoded)) > c.config.BodyLimit {
+		return nil, ErrModelUnavailable
+	}
+	models, err := parseCatalog(decoded)
 	if err != nil || len(models) == 0 {
 		return nil, ErrModelUnavailable
 	}
@@ -220,8 +237,8 @@ func collectModels(value any) []Model {
 		}
 		return found
 	}
-	hasChat := collectNamedGroup(value, "chat")
 	hasApp := collectNamedGroup(value, "app")
+	hasChat := collectNamedGroup(value, "chat")
 	if !hasChat && !hasApp {
 		collectGroup(value)
 	}

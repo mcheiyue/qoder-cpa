@@ -39,10 +39,11 @@ type chatChoice struct {
 }
 
 type chatUsage struct {
-	PromptTokens        int   `json:"prompt_tokens"`
-	CompletionTokens    int   `json:"completion_tokens"`
-	TotalTokens         int   `json:"total_tokens"`
-	Billable            *bool `json:"billable,omitempty"`
+	PromptTokens        int      `json:"prompt_tokens"`
+	CompletionTokens    int      `json:"completion_tokens"`
+	TotalTokens         int      `json:"total_tokens"`
+	Credits             *float64 `json:"credits,omitempty"`
+	Billable            *bool    `json:"billable,omitempty"`
 	PromptTokensDetails struct {
 		CachedTokens    int `json:"cached_tokens,omitempty"`
 		CacheableTokens int `json:"cacheable_tokens,omitempty"`

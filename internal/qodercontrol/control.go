@@ -7,12 +7,11 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/mcheiyue/qoder-cpa/internal/qoderidentity"
 )
 
 const defaultBodyLimit int64 = 1 << 20 // 1 MiB
-
-// controlCosyVersion mirrors qodertransport's defaultCosyVersion for sash routes.
-const controlCosyVersion = "1.1.34"
 
 // Config holds endpoint configuration for the Qoder control plane.
 type Config struct {
@@ -113,9 +112,15 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint, token string) 
 // doControlRequest executes a request against the sash control-plane routes,
 // which require Cosy-ClientType/Cosy-Version headers in addition to Bearer auth.
 func (c *Client) doControlRequest(ctx context.Context, method, endpoint, token string) ([]byte, error) {
+	identity := qoderidentity.Desktop()
 	return c.doRequestWithHeaders(ctx, method, endpoint, token, map[string]string{
-		"Cosy-ClientType": "10",
-		"Cosy-Version":    controlCosyVersion,
+		"Accept-Encoding":       "identity",
+		"Cosy-Business-Product": identity.BusinessProduct,
+		"Cosy-ClientType":       identity.ClientType,
+		"Cosy-Data-Policy":      identity.DataPolicy,
+		"Cosy-Scene":            identity.Scene,
+		"Cosy-Version":          identity.CosyVersion,
+		"User-Agent":            identity.UserAgent,
 	})
 }
 

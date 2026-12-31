@@ -64,10 +64,11 @@ func ResolveProfile(raw string) (TransportProfile, error) {
 
 // StreamRequest is the minimal transport-neutral input for a chat request.
 type StreamRequest struct {
-	Body        []byte // raw JSON chat body
-	ID          string // request ID for tracing
-	SessionID   string
-	OutputRetry *StreamBusinessError // 仅供单次重试，不能从客户端请求体传入。
+	Body            []byte // raw JSON chat body
+	ID              string // request ID for tracing
+	SessionID       string
+	HeaderOverrides map[string]string    // request-scoped upstream headers
+	OutputRetry     *StreamBusinessError // 仅供单次重试，不能从客户端请求体传入。
 }
 
 // StreamHandle is a minimal opaque handle to an active stream.

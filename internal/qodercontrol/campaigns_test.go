@@ -24,8 +24,8 @@ func assertG1SashHeaders(t *testing.T, r *http.Request) {
 	if got := r.Header.Get("Cosy-ClientType"); got != "10" {
 		t.Fatalf("Cosy-ClientType = %q, want 10", got)
 	}
-	if got := r.Header.Get("Cosy-Version"); got != "1.1.34" {
-		t.Fatalf("Cosy-Version = %q, want 1.1.34", got)
+	if got := r.Header.Get("Cosy-Version"); got != "1.1.107-hotfix.5" {
+		t.Fatalf("Cosy-Version = %q, want 1.1.107-hotfix.5", got)
 	}
 }
 

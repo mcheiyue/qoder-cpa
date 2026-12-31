@@ -106,6 +106,25 @@ func TestDeriveRuntimeFields_Deterministic(t *testing.T) {
 	}
 }
 
+func TestDeriveRuntimeFieldsIncludesJobTokenInUserIdentity(t *testing.T) {
+	entropy := &fixedEntropy{data: bytes.Repeat([]byte{0x42}, 256)}
+	without := RuntimeFieldInput{UID: "user-1", DataPolicyAgreed: true}
+	with := without
+	with.SecurityOAuthToken = "job-token"
+	a, err := DeriveRuntimeFields(entropy, without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entropy.r = 0
+	b, err := DeriveRuntimeFields(entropy, with)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.EncryptUserInfo == b.EncryptUserInfo {
+		t.Fatal("runtime user identity did not change when job token was added")
+	}
+}
+
 // fixedEntropy is a deterministic reader for testing.
 type fixedEntropy struct {
 	data []byte

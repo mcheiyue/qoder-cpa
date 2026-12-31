@@ -14,24 +14,23 @@ const (
 	EndpointCN   Endpoint = "cn"
 )
 
-// chatBody is the Qoder CLI request payload.
+// chatBody is the Qoder desktop request payload.
 type chatBody struct {
-	RequestID    string          `json:"request_id"`
-	RequestSetID string          `json:"request_set_id"`
-	ChatRecordID string          `json:"chat_record_id"`
-	SessionID    string          `json:"session_id"`
-	Stream       bool            `json:"stream"`
-	ChatTask     string          `json:"chat_task"`
-	ChatContext  json.RawMessage `json:"chat_context"`
-	IsReply      bool            `json:"is_reply"`
-	IsRetry      bool            `json:"is_retry"`
-	Source       int             `json:"source"`
-	Version      string          `json:"version"`
-	AgentID      string          `json:"agent_id"`
-	TaskID       string          `json:"task_id"`
-	SessionType  string          `json:"session_type"`
-	// AliyunUserType is omitted when empty so the default wire is unchanged.
-	AliyunUserType string            `json:"aliyun_user_type,omitempty"`
+	RequestID      string            `json:"request_id"`
+	RequestSetID   string            `json:"request_set_id"`
+	ChatRecordID   string            `json:"chat_record_id"`
+	SessionID      string            `json:"session_id"`
+	Stream         bool              `json:"stream"`
+	ChatTask       string            `json:"chat_task"`
+	ChatContext    json.RawMessage   `json:"chat_context"`
+	IsReply        bool              `json:"is_reply"`
+	IsRetry        bool              `json:"is_retry"`
+	Source         int               `json:"source"`
+	Version        string            `json:"version"`
+	AgentID        string            `json:"agent_id"`
+	TaskID         string            `json:"task_id"`
+	SessionType    string            `json:"session_type"`
+	AliyunUserType string            `json:"aliyun_user_type"`
 	ModelConfig    modelConfigWire   `json:"model_config"`
 	System         string            `json:"system,omitempty"`
 	Messages       []chatMessage     `json:"messages"`
@@ -100,11 +99,11 @@ func endpointURL(ep Endpoint) (string, error) {
 func catalogURL(ep Endpoint) (string, error) {
 	switch ep {
 	case EndpointAPI2:
-		return "https://api2.qoder.sh/algo/api/v2/model/list", nil
+		return "https://api2.qoder.sh/algo/api/v2/model/list?Encode=1", nil
 	case EndpointAPI3:
-		return "https://api3.qoder.sh/algo/api/v2/model/list", nil
+		return "https://api3.qoder.sh/algo/api/v2/model/list?Encode=1", nil
 	case EndpointCN:
-		return "https://gateway.qoder.com.cn/algo/api/v2/model/list", nil
+		return "https://gateway.qoder.com.cn/algo/api/v2/model/list?Encode=1", nil
 	default:
 		return "", fmt.Errorf("%w: %v", ErrUnknownEndpoint, ep)
 	}
