@@ -40,6 +40,16 @@ jobs:
       CGO_CFLAGS: ${{ matrix.cflags }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify registration version matches tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          expected="${RELEASE_TAG#v}"
+          actual="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' registration.go)"
+          if [ "$actual" != "$expected" ]; then
+            echo "registration version $actual does not match tag $RELEASE_TAG"
+            exit 1
+          fi
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
